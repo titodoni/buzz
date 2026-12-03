@@ -33,8 +33,11 @@ import { useAutoNowPlaying, useShareNowPlaying } from "@/lib/nowPlaying/useAutoN
 import { usePresenceTracker } from "@/lib/realtime/presence"
 import { useUpForChat } from "@/lib/status/useUpForChat"
 import { useMyKeys } from "@/lib/crypto/useMyKeys"
+import { trustReceivedKey } from "@/lib/crypto/trust"
+import { ensureFriendTrust } from "@/lib/chat/api"
 import { chatWindowState, openChatWindow, openPreferencesWindow } from "@/lib/tauri/windows"
 import { tauriHistoryStore } from "@/lib/tauri/historyStore"
+import { fetchServerHistoryPage, importServerHistory } from "@/lib/history/import"
 import { readPrefs } from "@/lib/prefs/usePrefs"
 import { RecentNudgesPanel } from "@/components/friends/RecentNudgesPanel"
 import { addBadge, clearBadge, type NudgeBadges, type RecentNudge } from "@/lib/nudge/recent"
@@ -187,6 +190,26 @@ function BuddyListInner({ me, onSignOut }: { me: string; onSignOut: () => Promis
   )
   // This window makes and publishes my encryption key; chat windows only read it (buzz-encryption E1).
   const myKeys = useMyKeys(me, "owner")
+  // One-time import of server history into the local SQLCipher store (ADR 0015 Step 2).
+  const myPrivateKey = myKeys.status === "ready" ? myKeys.keys.privateKey : null
+  useEffect(() => {
+    if (!myPrivateKey) return
+    void importServerHistory(
+      {
+        me,
+        readKey: {
+          id: me,
+          privateKey: myPrivateKey,
+          trustsSender: (senderId, key) => trustReceivedKey(localStorage, me, senderId, key),
+        },
+      },
+      {
+        store: tauriHistoryStore,
+        fetchPage: (before, limit) => fetchServerHistoryPage(me, before, limit),
+        ensureTrust: (friendId) => ensureFriendTrust(me, friendId),
+      },
+    )
+  }, [me, myPrivateKey])
   const keyNote =
     myKeys.status === "unavailable"
       ? "Encryption is off: this computer has no keychain to keep your key in."

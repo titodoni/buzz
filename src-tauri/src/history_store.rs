@@ -40,7 +40,13 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS messages_friend_created_idx
     ON messages (friend_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 ";
+
+const META_IMPORT_DONE: &str = "server_import_done";
 
 /// Holds open SQLCipher connections keyed by account UUID.
 #[derive(Default)]
@@ -448,6 +454,64 @@ pub async fn history_list_messages(
     .map_err(|_| "history read failed".to_string())?
 }
 
+fn get_import_done_on(conn: &Connection) -> Result<bool, String> {
+    let mut stmt = conn
+        .prepare("SELECT value FROM meta WHERE key = ?1")
+        .map_err(|_| "could not query history meta".to_string())?;
+    let mut rows = stmt
+        .query(params![META_IMPORT_DONE])
+        .map_err(|_| "could not read history meta".to_string())?;
+    Ok(rows
+        .next()
+        .map_err(|_| "could not decode history meta".to_string())?
+        .is_some())
+}
+
+fn mark_import_done_on(conn: &Connection, at: &str) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![META_IMPORT_DONE, at],
+    )
+    .map_err(|_| "could not write history meta".to_string())?;
+    Ok(())
+}
+
+/// True when the one-time server history import has completed for `account` (ADR 0015 Step 2).
+#[tauri::command]
+pub async fn history_get_import_done(
+    window: WebviewWindow,
+    app: AppHandle,
+    account: String,
+) -> Result<bool, String> {
+    if window.label() != MAIN_LABEL || !valid_uuid(&account) {
+        return Err("forbidden".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        with_account_db(&app, &account, get_import_done_on)
+    })
+    .await
+    .map_err(|_| "history meta read failed".to_string())?
+}
+
+/// Records the one-time server history import as complete for `account` (ADR 0015 Step 2).
+#[tauri::command]
+pub async fn history_mark_import_done(
+    window: WebviewWindow,
+    app: AppHandle,
+    account: String,
+    at: String,
+) -> Result<(), String> {
+    if window.label() != MAIN_LABEL || !valid_uuid(&account) {
+        return Err("forbidden".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        with_account_db(&app, &account, |conn| mark_import_done_on(conn, &at))
+    })
+    .await
+    .map_err(|_| "history meta write failed".to_string())?
+}
+
 /// Closes the cached SQLCipher connection for `account` (called on sign-out).
 #[tauri::command]
 pub fn history_close(state: State<'_, HistoryDb>, account: String) -> Result<(), String> {
@@ -573,6 +637,22 @@ mod tests {
         );
         assert_eq!(older[0].read_at.as_deref(), Some("2026-12-03T10:00:05Z"));
 
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn import_done_flag_persists_across_reopen() {
+        let path = temp_db("import-meta");
+        {
+            let conn = open_encrypted_db(&path, KEY_1).expect("create db");
+            assert!(!get_import_done_on(&conn).expect("initial false"));
+            mark_import_done_on(&conn, "2026-12-03T12:00:00Z").expect("mark done");
+            assert!(get_import_done_on(&conn).expect("now true"));
+        }
+        {
+            let conn = open_encrypted_db(&path, KEY_1).expect("reopen db");
+            assert!(get_import_done_on(&conn).expect("persisted true"));
+        }
         let _ = std::fs::remove_file(&path);
     }
 }

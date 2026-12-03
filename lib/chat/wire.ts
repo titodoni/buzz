@@ -13,6 +13,8 @@ export interface WireRow {
   cipher_receiver?: string | null
   cipher_sender?: string | null
   sender_public_key?: string | null
+  delivered_at?: string | null
+  read_at?: string | null
 }
 
 export const UNREADABLE_TEXT = "This message can't be read on this device."

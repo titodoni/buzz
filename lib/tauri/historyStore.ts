@@ -61,6 +61,25 @@ export const tauriHistoryStore: HistoryStore = {
     }
   },
 
+  async getImportDone(account: string): Promise<boolean> {
+    if (!isTauri()) return true
+    try {
+      return await invoke<boolean>("history_get_import_done", { account })
+    } catch {
+      return true
+    }
+  },
+
+  async markImportDone(account: string, at: string): Promise<boolean> {
+    if (!isTauri()) return false
+    try {
+      await invoke("history_mark_import_done", { account, at })
+      return true
+    } catch {
+      return false
+    }
+  },
+
   async close(account: string): Promise<void> {
     if (!isTauri()) return
     try {

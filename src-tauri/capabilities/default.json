@@ -32,6 +32,8 @@
     "allow-history-set-status",
     "allow-history-update-receipts",
     "allow-history-list-messages",
+    "allow-history-get-import-done",
+    "allow-history-mark-import-done",
     "allow-history-close"
   ]
 }

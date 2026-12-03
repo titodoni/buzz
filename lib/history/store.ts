@@ -37,6 +37,8 @@ export interface HistoryStore {
     readAt: string | null,
   ): Promise<boolean>
   list(account: string, friendId: string, before: string | null, limit: number): Promise<HistoryMessageRecord[]>
+  getImportDone(account: string): Promise<boolean>
+  markImportDone(account: string, at: string): Promise<boolean>
   close(account: string): Promise<void>
 }
 

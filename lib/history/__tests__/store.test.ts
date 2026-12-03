@@ -50,6 +50,12 @@ function fakeStore(options: { failPut?: boolean } = {}) {
         .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
         .slice(0, limit)
     },
+    async getImportDone() {
+      return false
+    },
+    async markImportDone() {
+      return true
+    },
     async close() {
       events.push("close")
     },

@@ -474,6 +474,8 @@ pub fn run() {
             history_store::history_set_status,
             history_store::history_update_receipts,
             history_store::history_list_messages,
+            history_store::history_get_import_done,
+            history_store::history_mark_import_done,
             history_store::history_close
         ])
         .run(tauri::generate_context!())

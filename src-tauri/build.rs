@@ -23,6 +23,8 @@ fn main() {
             "history_set_status",
             "history_update_receipts",
             "history_list_messages",
+            "history_get_import_done",
+            "history_mark_import_done",
             "history_close",
         ]),
     ))
