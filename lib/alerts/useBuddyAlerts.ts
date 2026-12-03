@@ -1,6 +1,6 @@
 "use client"
 import { useCallback, useEffect, useRef, useState } from "react"
-import type { Availability, PresenceState } from "@/lib/presence/state"
+import { saveMyAvailability, type Availability, type PresenceState } from "@/lib/presence/state"
 import {
   chatWindowState,
   flashChatWindow,
@@ -53,9 +53,11 @@ export function useBuddyAlerts(input: {
   const [toasts, setToasts] = useState<InWindowToast[]>([])
   const dismissToast = useCallback((key: number) => setToasts((t) => t.filter((x) => x.key !== key)), [])
 
-  // Sign-in sound, once per run.
+  // Sign-in sound, once per sign-in/run.
   useEffect(() => {
-    if (input.firstStartThisRun && readPrefs().alerts.allSounds) playSignInSound()
+    if (!input.firstStartThisRun) return
+    const { allSounds, signInSound } = readPrefs().alerts
+    if (allSounds && signInSound) playSignInSound()
   }, [input.firstStartThisRun])
 
   // "<name> is now online" (Req 16.4, 16.5).
@@ -67,7 +69,11 @@ export function useBuddyAlerts(input: {
   const prevPresence = useRef(input.presence)
   const nextKey = useRef(0)
   useEffect(() => {
-    const alerts = friendOnlineAlerts(prevPresence.current, input.presence, { settled, ...readPrefs().alerts })
+    const alerts = friendOnlineAlerts(prevPresence.current, input.presence, {
+      settled,
+      busy: latest.current.myState === "busy",
+      ...readPrefs().alerts,
+    })
     prevPresence.current = input.presence
     if (alerts.sound) playOnlineSound()
     for (const id of alerts.toastFor) {
@@ -84,11 +90,18 @@ export function useBuddyAlerts(input: {
     }
   }, [input.presence, settled])
 
-  // Tray icon follows my Availability; "offline" once signed out (Req 16.6).
+  // Tray icon and cross-window availability follow my Availability; "offline" once signed out (Req 16.6, ADR 0016).
   useEffect(() => {
+    saveMyAvailability(input.myState)
     void setTrayStatus(input.myState).catch(() => undefined)
   }, [input.myState])
-  useEffect(() => () => void setTrayStatus("offline").catch(() => undefined), [])
+  useEffect(
+    () => () => {
+      saveMyAvailability("offline")
+      void setTrayStatus("offline").catch(() => undefined)
+    },
+    [],
+  )
 
   // Tray menu: status choices and Exit (Req 16.8).
   useEffect(() => {
@@ -112,12 +125,15 @@ export function useBuddyAlerts(input: {
     }
   }, [])
 
-  // A friend's message arrived (Req 16.1, 16.2).
+  // A friend's message arrived (Req 16.1, 16.2, ADR 0016).
   const onMessage = useCallback((senderId: string) => {
     void (async () => {
       const state = await chatWindowState(senderId).catch(() => null)
-      // In a browser the chat window can't be seen; just play the sound.
-      const plan = incomingMessagePlan(state ?? "unfocused", readPrefs().alerts)
+      // In a browser the chat window can't be seen; just play the sound (unless Busy).
+      const plan = incomingMessagePlan(state ?? "unfocused", {
+        ...readPrefs().alerts,
+        busy: latest.current.myState === "busy",
+      })
       if (plan.sound) playMessageSound()
       if (state === null) return
       if (plan.open) await openChatWindow(senderId, { focus: false }).catch(() => undefined)

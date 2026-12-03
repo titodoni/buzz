@@ -2,8 +2,16 @@
 
 import type { RealtimeChannel } from "@supabase/supabase-js"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { nextPresenceState, type Availability, type PresenceEvent, type PresenceState } from "@/lib/presence/state"
+import {
+  effectiveLastActivityAt,
+  idleTickEvent,
+  nextPresenceState,
+  type Availability,
+  type PresenceEvent,
+  type PresenceState,
+} from "@/lib/presence/state"
 import { onRemoteActivity } from "@/lib/realtime/activity"
+import { getSystemIdleMs } from "@/lib/tauri/windows"
 import { planPresenceSend } from "@/lib/realtime/presenceBudget"
 import { mergeFriendTopics, stateOfTopic, type PresencePayload } from "@/lib/realtime/presenceMerge"
 import { openLiveChannel, type LiveChannel } from "@/lib/realtime/liveChannel"
@@ -170,9 +178,15 @@ export function usePresenceTracker(
       lastActivityRef.current = Math.max(lastActivityRef.current, at)
       dispatch({ type: "activity", now: at })
     })
+    let alive = true
     for (const name of ACTIVITY_EVENTS) window.addEventListener(name, onActivity)
     const idle = setInterval(() => {
-      dispatch({ type: "idleTimeout", now: Date.now(), lastActivityAt: lastActivityRef.current })
+      void getSystemIdleMs().then((sysIdleMs) => {
+        if (!alive) return
+        const now = Date.now()
+        lastActivityRef.current = effectiveLastActivityAt(lastActivityRef.current, now, sysIdleMs)
+        dispatch(idleTickEvent(stateRef.current, lastActivityRef.current, now, sysIdleMs))
+      })
     }, IDLE_CHECK_MS)
 
     // Leave cleanly so friends see me go offline right away (Req 4.4).
@@ -180,6 +194,7 @@ export function usePresenceTracker(
     window.addEventListener("beforeunload", onUnload)
 
     return () => {
+      alive = false
       window.removeEventListener("beforeunload", onUnload)
       for (const name of ACTIVITY_EVENTS) window.removeEventListener(name, onActivity)
       clearInterval(idle)

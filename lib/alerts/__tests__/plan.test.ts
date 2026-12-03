@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest"
 import fc from "fast-check"
-import { friendOnlineAlerts, incomingMessagePlan, type ChatWindowState } from "../plan"
+import { friendOnlineAlerts, incomingMessagePlan, incomingNudgePlan, type ChatWindowState } from "../plan"
 import type { PresenceState } from "../../presence/state"
 
 const sounds = { allSounds: true, messageSound: true }
@@ -28,6 +28,20 @@ describe("incomingMessagePlan (Req 16.1, 16.2, 16.10)", () => {
         expect([out.open, out.flash]).toEqual([on.open, on.flash])
       }),
     )
+  })
+
+  it("while Busy, still opens closed chats unfocused and flashes, but mutes the message sound", () => {
+    expect(incomingMessagePlan("closed", { ...sounds, busy: true })).toEqual({ open: true, flash: true, sound: false })
+    expect(incomingMessagePlan("unfocused", { ...sounds, busy: true })).toEqual({
+      open: false,
+      flash: true,
+      sound: false,
+    })
+    expect(incomingMessagePlan("focused", { ...sounds, busy: true })).toEqual({
+      open: false,
+      flash: false,
+      sound: false,
+    })
   })
 })
 
@@ -70,5 +84,32 @@ describe("friendOnlineAlerts (Req 16.4, 16.10)", () => {
     expect(friendOnlineAlerts(...change, { settled: true, ...prefs, onlineToast: false })).toEqual({ toastFor: [], sound: true })
     expect(friendOnlineAlerts(...change, { settled: true, ...prefs, onlineSound: false })).toEqual({ toastFor: ["ann"], sound: false })
     expect(friendOnlineAlerts(...change, { settled: true, ...prefs, allSounds: false }).sound).toBe(false)
+  })
+
+  it("suppresses both online toast and sound while Busy", () => {
+    expect(friendOnlineAlerts({ ann: "offline" }, { ann: "online" }, { settled: true, ...prefs, busy: true })).toEqual({
+      toastFor: [],
+      sound: false,
+    })
+  })
+})
+
+describe("incomingNudgePlan (ADR 0016 Busy etiquette)", () => {
+  it("opens, shakes, and plays sound when Available/Away", () => {
+    expect(incomingNudgePlan({ allSounds: true, sound: true, shake: true, busy: false })).toEqual({
+      openAndFocus: true,
+      shake: true,
+      sound: true,
+      quietBadge: false,
+    })
+  })
+
+  it("routes Buzz! to a quiet badge without stealing focus, shaking, or sounding while Busy", () => {
+    expect(incomingNudgePlan({ allSounds: true, sound: true, shake: true, busy: true })).toEqual({
+      openAndFocus: false,
+      shake: false,
+      sound: false,
+      quietBadge: true,
+    })
   })
 })

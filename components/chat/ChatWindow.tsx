@@ -23,6 +23,8 @@ import { trustReceivedKey } from "@/lib/crypto/trust";
 import { conversationText, copyText } from "@/lib/chat/copy";
 import { useChatView } from "@/lib/chat/useChatView";
 import { useChatChannel } from "@/lib/realtime/chat";
+import { incomingNudgePlan } from "@/lib/alerts/plan";
+import { readMyAvailability } from "@/lib/presence/state";
 import { useFriendPresence } from "@/lib/realtime/presence";
 import { ignoreUser, isIgnoredByMe, unignoreUser, useIgnorers } from "@/lib/friends/ignore";
 import { playNudgeSound, shakeChatWindow } from "@/lib/nudge/effects";
@@ -39,7 +41,7 @@ import { NUDGE_LIMIT_MESSAGE, canNudge } from "@/lib/nudge/limiter";
 import { announceChatSeen, loadSentLog, recordDeliveredNudge } from "@/lib/nudge/store";
 import { clearAttention, closeWindow, raiseWindow } from "@/lib/tauri/windows";
 import { tauriHistoryStore } from "@/lib/tauri/historyStore";
-import { cacheHistoryRows, fromHistoryRecord, receiveAndStoreMessage, sendWithHistory } from "@/lib/history/store";
+import { cacheHistoryRows, fromHistoryRecord, loadEarlierWithHistory, receiveAndStoreMessage, sendWithHistory } from "@/lib/history/store";
 import { HangoutBanner } from "@/components/hangout/HangoutBanner";
 import { HangoutButton } from "@/components/hangout/HangoutButton";
 import { chatLines, hasPendingWith, incomingPending } from "@/lib/hangout/state";
@@ -183,12 +185,20 @@ export function ChatWindow({ me, friendId }: ChatWindowProps) {
     if (!shouldAcceptNudge(prefs, lastNudgeAtRef.current, now)) return;
     lastNudgeAtRef.current = now;
     dispatch({ type: "nudgeReceived", at: new Date(now).toISOString() });
-    if (prefs.buzz.sound && prefs.alerts.allSounds) playNudgeSound();
-    if (!prefs.buzz.shake) return;
-    // A minimized or hidden window comes to the front first, then shakes (Req 18.1).
+    const plan = incomingNudgePlan({
+      allSounds: prefs.alerts.allSounds,
+      sound: prefs.buzz.sound,
+      shake: prefs.buzz.shake,
+      busy: readMyAvailability() === "busy",
+    });
+    if (plan.sound) playNudgeSound();
+    if (!plan.openAndFocus) return;
+    // A minimized or hidden window comes to the front first, then shakes if enabled (Req 18.1).
     void raiseWindow()
       .catch(() => undefined)
-      .then(() => shakeChatWindow(rootRef.current));
+      .then(() => {
+        if (plan.shake) return shakeChatWindow(rootRef.current);
+      });
   }, []);
 
   // A window opened by an incoming Nudge has `nudge=1` in its URL (chatUrl).
@@ -419,27 +429,23 @@ export function ChatWindow({ me, friendId }: ChatWindowProps) {
     if (loadingEarlierRef.current || s.reachedStart) return;
     loadingEarlierRef.current = true;
     const cursor = earlierCursor(s);
-    Promise.all([
-      loadEarlier(me, friendId, cursor),
-      readKeyRef.current ? ensureFriendTrust(me, friendId) : Promise.resolve(),
-    ])
-      .then(async ([wireRows]) => {
-        const rows = await readWireRows(wireRows, readKeyRef.current);
-        void cacheHistoryRows(me, friendId, wireRows, rows, tauriHistoryStore);
-        return rows;
-      })
-      .then((rows) => {
-        dispatch({ type: "earlierLoaded", messages: rows, pageSize: EARLIER_PAGE_SIZE });
-        setNote(null);
-      })
-      .catch(async () => {
-        const cached = await tauriHistoryStore.list(me, friendId, cursor, EARLIER_PAGE_SIZE);
-        if (cached.length > 0) {
-          dispatch({
-            type: "earlierLoaded",
-            messages: cached.map(fromHistoryRecord),
-            pageSize: EARLIER_PAGE_SIZE,
-          });
+    loadEarlierWithHistory(
+      {
+        me,
+        friendId,
+        before: cursor,
+        limit: EARLIER_PAGE_SIZE,
+        readKey: readKeyRef.current,
+      },
+      {
+        store: tauriHistoryStore,
+        fetchServerEarlier: (before) => loadEarlier(me, friendId, before),
+        ensureTrust: () => ensureFriendTrust(me, friendId),
+      },
+    )
+      .then((res) => {
+        if (res.ok) {
+          dispatch({ type: "earlierLoaded", messages: res.messages, pageSize: EARLIER_PAGE_SIZE });
           setNote(null);
         } else {
           setNote("Couldn't load earlier messages. Try again.");

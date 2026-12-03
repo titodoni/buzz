@@ -11,24 +11,46 @@ import { formatToStyle } from "@/lib/chat/format"
 import { unignoreUser, useIgnoreList } from "@/lib/friends/ignore"
 import { useBuddyView } from "@/lib/friends/useBuddyView"
 import { usePrefs } from "@/lib/prefs/usePrefs"
+import { playMessageSound, playOnlineSound, playSignInSound } from "@/lib/alerts/sounds"
+import { playNudgeSound } from "@/lib/nudge/effects"
 import { APP_VERSION } from "@/lib/app/version"
 import { FEEDBACK_KINDS, FEEDBACK_MAX, sendFeedback, type FeedbackKind } from "@/lib/feedback/feedback"
+import { getAutostartEnabled, isAutostartSupported, setAutostartEnabled } from "@/lib/tauri/autostart"
 import { checkForUpdate, type UpdateCheck } from "@/lib/updates/updates"
 
 const CATEGORIES = ["General", "Alerts and Sounds", "Messages", "Buzz!", "Ignore List", "Updates", "Feedback"] as const
 type Category = (typeof CATEGORIES)[number]
 
-function Check(props: { label: string; checked: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
+function Check(props: {
+  label: string
+  checked: boolean
+  disabled?: boolean
+  onChange: (on: boolean) => void
+  onPreview?: () => void
+}) {
   return (
-    <label className="flex items-center gap-2 py-1" style={props.disabled ? { opacity: 0.6 } : undefined}>
-      <input
-        type="checkbox"
-        checked={props.checked}
-        disabled={props.disabled}
-        onChange={(e) => props.onChange(e.target.checked)}
-      />
-      {props.label}
-    </label>
+    <div className="flex items-center justify-between gap-2 py-1">
+      <label className="flex items-center gap-2" style={props.disabled ? { opacity: 0.6 } : undefined}>
+        <input
+          type="checkbox"
+          checked={props.checked}
+          disabled={props.disabled}
+          onChange={(e) => props.onChange(e.target.checked)}
+        />
+        {props.label}
+      </label>
+      {props.onPreview ? (
+        <button
+          type="button"
+          className="ym-button shrink-0 text-xs"
+          style={{ padding: "1px 8px" }}
+          aria-label={`Preview ${props.label}`}
+          onClick={props.onPreview}
+        >
+          Preview
+        </button>
+      ) : null}
+    </div>
   )
 }
 
@@ -155,10 +177,38 @@ export function PreferencesWindow({ me }: { me: string }) {
   const { ignored, reload: reloadIgnore } = useIgnoreList(me)
   const [note, setNote] = useState<string | null>(null)
   const [signIn, setSignIn] = useState<SignInOptions>(DEFAULT_SIGN_IN_OPTIONS)
+  const [autostartSupported, setAutostartSupported] = useState(false)
+  const [autostartOn, setAutostartOn] = useState(false)
+  const [autostartBusy, setAutostartBusy] = useState(false)
   useEffect(() => {
-    // Read after mount: localStorage doesn't exist during the static prerender.
-    queueMicrotask(() => setSignIn(loadSignInOptions()))
+    // Read after mount: localStorage and Tauri internals don't exist during the static prerender.
+    let active = true
+    queueMicrotask(() => {
+      if (!active) return
+      setSignIn(loadSignInOptions())
+      const supported = isAutostartSupported()
+      setAutostartSupported(supported)
+      if (supported) {
+        void getAutostartEnabled().then((enabled) => {
+          if (active) setAutostartOn(enabled)
+        })
+      }
+    })
+    return () => {
+      active = false
+    }
   }, [])
+  const toggleAutostart = async (on: boolean) => {
+    setAutostartBusy(true)
+    setNote(null)
+    const ok = await setAutostartEnabled(on)
+    setAutostartBusy(false)
+    if (ok) {
+      setAutostartOn(on)
+    } else {
+      setNote("Couldn't change your login startup setting. Please try again.")
+    }
+  }
   const changeSignIn = (change: Partial<SignInOptions>) => {
     const next = { ...signIn, ...change }
     setSignIn(next)
@@ -189,6 +239,14 @@ export function PreferencesWindow({ me }: { me: string }) {
         <div className="min-w-0 flex-1 overflow-auto">
           {category === "General" ? (
             <Section title="General">
+              {autostartSupported ? (
+                <Check
+                  label="Start Buzz when I log in to my computer"
+                  checked={autostartOn}
+                  disabled={autostartBusy}
+                  onChange={(on) => void toggleAutostart(on)}
+                />
+              ) : null}
               <Check
                 label="Sign in automatically"
                 checked={signIn.autoSignIn}
@@ -207,16 +265,25 @@ export function PreferencesWindow({ me }: { me: string }) {
               <Check label="Play sounds" checked={prefs.alerts.allSounds} onChange={(on) => update({ alerts: { allSounds: on } })} />
               <div className="pl-4">
                 <Check
+                  label="Sound when signing in"
+                  checked={prefs.alerts.signInSound}
+                  disabled={soundsOff}
+                  onChange={(on) => update({ alerts: { signInSound: on } })}
+                  onPreview={playSignInSound}
+                />
+                <Check
                   label="Sound when a message arrives"
                   checked={prefs.alerts.messageSound}
                   disabled={soundsOff}
                   onChange={(on) => update({ alerts: { messageSound: on } })}
+                  onPreview={playMessageSound}
                 />
                 <Check
                   label="Sound when a friend comes online"
                   checked={prefs.alerts.onlineSound}
                   disabled={soundsOff}
                   onChange={(on) => update({ alerts: { onlineSound: on } })}
+                  onPreview={playOnlineSound}
                 />
               </div>
               <Check
@@ -224,6 +291,9 @@ export function PreferencesWindow({ me }: { me: string }) {
                 checked={prefs.alerts.onlineToast}
                 onChange={(on) => update({ alerts: { onlineToast: on } })}
               />
+              <p className="m-0 mt-1 text-xs" style={{ color: "var(--text-muted)" }}>
+                While you are Busy, sounds and online notices stay quiet so you can focus.
+              </p>
             </Section>
           ) : null}
           {category === "Messages" ? (
@@ -254,6 +324,7 @@ export function PreferencesWindow({ me }: { me: string }) {
                   checked={prefs.buzz.sound}
                   disabled={!prefs.buzz.allow || soundsOff}
                   onChange={(on) => update({ buzz: { sound: on } })}
+                  onPreview={playNudgeSound}
                 />
                 <Check
                   label="Shake the window for a Buzz!"

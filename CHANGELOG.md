@@ -3,6 +3,14 @@
 What changed in each Buzz release. The newest section is shown to people as
 "What's new" when the app offers them an update, so keep it short and in plain words.
 
+## 0.1.8
+
+- Desktop-wide idle detection: working in other apps on your laptop keeps you Available, stepping away sets Away, and returning wakes you automatically.
+- Deep-work Busy mode: sounds and online notices stay quiet, incoming messages open unfocused behind your work, and Buzzes wait as a quiet red badge instead of stealing focus.
+- Classic-style synthesized sign-in fanfare with sound previews in Preferences > Alerts and Sounds.
+- Remembers where you parked your Buddy List and Chat Windows, cascades new chats, and adds optional "Start Buzz when I log in" (tucked into your tray).
+- Fixed local Chat History pagination (F3) and preserved failed send markers across chat reopens.
+
 ## 0.1.7
 
 - Encrypted on-device Chat History (SQLCipher) locked by your OS keychain, so chats open fast and work offline.

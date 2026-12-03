@@ -1,7 +1,9 @@
 mod history_store;
+mod idle;
 mod ids;
 mod key_store;
 mod now_playing;
+mod window_bounds;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -156,6 +158,11 @@ fn open_chat_window_inner(
         }
         return Ok("existing".into());
     }
+    let open_chats = app
+        .webview_windows()
+        .keys()
+        .filter(|k| k.starts_with(CHAT_LABEL_PREFIX))
+        .count();
     let url = chat_url(&friend_id, nudge.unwrap_or(false));
     let window = WebviewWindowBuilder::new(&app, label, WebviewUrl::App(url.into()))
         .title("Buzz Chat")
@@ -168,6 +175,8 @@ fn open_chat_window_inner(
         .focused(focus)
         .build()
         .map_err(|e| e.to_string())?;
+    app.state::<window_bounds::WindowBoundsState>()
+        .apply(&window, (320, 280), open_chats);
     if !focus {
         window
             .request_user_attention(Some(UserAttentionType::Informational))
@@ -186,7 +195,7 @@ async fn open_preferences_window(app: AppHandle) -> Result<(), String> {
         window.show().map_err(|e| e.to_string())?;
         return window.set_focus().map_err(|e| e.to_string());
     }
-    WebviewWindowBuilder::new(
+    let window = WebviewWindowBuilder::new(
         &app,
         PREFERENCES_LABEL,
         WebviewUrl::App(PREFERENCES_PATH.into()),
@@ -198,11 +207,13 @@ async fn open_preferences_window(app: AppHandle) -> Result<(), String> {
     .decorations(false)
     .transparent(true)
     .build()
-    .map(|_| ())
     .map_err(|e| {
         eprintln!("buzz: could not open Preferences: {e}");
         e.to_string()
-    })
+    })?;
+    app.state::<window_bounds::WindowBoundsState>()
+        .apply(&window, (340, 360), 0);
+    Ok(())
 }
 
 /// "closed", "focused", or "unfocused": what an incoming message should do (Req 16.1, 16.2).
@@ -358,7 +369,13 @@ fn set_tray_status(app: AppHandle, status: String) -> Result<(), String> {
 /// Quits Buzz. The Buddy List calls this after going Offline (Req 16.8).
 #[tauri::command]
 fn quit_app(app: AppHandle) {
+    app.state::<window_bounds::WindowBoundsState>().flush();
     app.exit(0);
+}
+
+/// Login autostart passes `--minimized`: hide the Buddy List into the tray only when a tray exists.
+fn should_start_minimized<S: AsRef<str>>(args: &[S], has_tray: bool) -> bool {
+    has_tray && args.iter().any(|a| a.as_ref() == "--minimized")
 }
 
 fn show_main(app: &AppHandle) {
@@ -399,6 +416,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<TrayIcon> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show_main(app),
             "exit" => {
+                app.state::<window_bounds::WindowBoundsState>().flush();
                 // Let the Buddy List go Offline first, then quit regardless.
                 let _ = app.emit_to(MAIN_LABEL, EVENT_EXIT, ());
                 let app = app.clone();
@@ -434,25 +452,53 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             show_main(app);
         }))
-        // Preferences > About checks GitHub Releases for a signed update (docs/adr/0013).
+        // Preferences > Updates checks GitHub Releases for a signed update (docs/adr/0014).
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        // Preferences > General can launch Buzz at OS login, tucked into the system tray (ADR 0016).
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .args(["--minimized"])
+                .build(),
+        )
         .manage(history_store::HistoryDb::default())
+        .manage(window_bounds::WindowBoundsState::default())
         .setup(|app| {
+            let bounds = app.state::<window_bounds::WindowBoundsState>();
+            bounds.load(app.handle());
             // Some Linux desktops have no tray; Buzz still runs, without hide-to-tray.
             match build_tray(app.handle()) {
                 Ok(_) => HAS_TRAY.store(true, Ordering::SeqCst),
                 Err(e) => eprintln!("Buzz: no tray icon ({e}); closing the Buddy List quits"),
             }
+            if let Some(main_win) = app.get_webview_window(MAIN_LABEL) {
+                bounds.apply(&main_win, (220, 400), 0);
+                let args: Vec<String> = std::env::args().collect();
+                if should_start_minimized(&args, HAS_TRAY.load(Ordering::SeqCst)) {
+                    let _ = main_win.hide();
+                }
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Closing the Buddy List hides it to the tray; Buzz keeps running (Req 16.7).
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == MAIN_LABEL && HAS_TRAY.load(Ordering::SeqCst) {
-                    api.prevent_close();
-                    let _ = window.hide();
+            let bounds = window.state::<window_bounds::WindowBoundsState>();
+            match event {
+                WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                    bounds.record(window);
                 }
+                WindowEvent::Focused(false) | WindowEvent::Destroyed => {
+                    bounds.flush();
+                }
+                // Closing the Buddy List hides it to the tray; Buzz keeps running (Req 16.7).
+                WindowEvent::CloseRequested { api, .. } => {
+                    bounds.record(window);
+                    bounds.flush();
+                    if window.label() == MAIN_LABEL && HAS_TRAY.load(Ordering::SeqCst) {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -466,6 +512,7 @@ pub fn run() {
             now_playing::now_playing_supported,
             now_playing::now_playing_platform,
             now_playing::set_now_playing_enabled,
+            idle::system_idle_ms,
             key_store::key_store_available,
             key_store::key_store_get,
             key_store::key_store_set,
@@ -484,7 +531,10 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{chat_url, is_valid_friend_id, percent_encode, toast_position, toast_url};
+    use super::{
+        chat_url, is_valid_friend_id, percent_encode, should_start_minimized, toast_position,
+        toast_url,
+    };
 
     #[test]
     fn percent_encode_keeps_safe_characters_and_escapes_the_rest() {
@@ -545,5 +595,12 @@ mod tests {
         // Letters, digits and dashes are not enough: it must be a real UUID.
         assert!(!is_valid_friend_id("abc-123"));
         assert!(!is_valid_friend_id("123e4567-e89b-12d3-a456-42661417400"));
+    }
+
+    #[test]
+    fn start_minimized_requires_both_flag_and_tray() {
+        assert!(should_start_minimized(&["buzz", "--minimized"], true));
+        assert!(!should_start_minimized(&["buzz", "--minimized"], false));
+        assert!(!should_start_minimized(&["buzz"], true));
     }
 }

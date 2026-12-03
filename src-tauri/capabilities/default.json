@@ -25,6 +25,7 @@
     "allow-now-playing-supported",
     "allow-now-playing-platform",
     "allow-set-now-playing-enabled",
+    "allow-system-idle-ms",
     "allow-open-preferences-window",
     "updater:default",
     "process:allow-restart",

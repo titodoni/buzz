@@ -1,6 +1,6 @@
 import type { MessageRow, MessageStatus } from "../chat/conversation"
 import type { SendOutcome } from "../chat/send"
-import { readWireRow, UNREADABLE_TEXT, UNVERIFIED_TEXT, type ReadKey, type WireRow } from "../chat/wire"
+import { readWireRow, readWireRows, UNREADABLE_TEXT, UNVERIFIED_TEXT, type ReadKey, type WireRow } from "../chat/wire"
 
 /**
  * One row in the per-account encrypted SQLCipher Chat History database (ADR 0015).
@@ -95,6 +95,8 @@ export function toHistoryRecord(
 
 /** Converts a stored SQLCipher record back into a `MessageRow` for the chat reducer. */
 export function fromHistoryRecord(record: HistoryMessageRecord): MessageRow {
+  // An interrupted "sending" row from a closed window never completed; show it as not sent.
+  const status: MessageStatus = record.status === "sending" ? "failed" : record.status
   if (record.unreadable) {
     return {
       id: record.id,
@@ -104,6 +106,7 @@ export function fromHistoryRecord(record: HistoryMessageRecord): MessageRow {
       created_at: record.created_at,
       unreadable: true,
       ...(record.unverified ? { unverified: true } : {}),
+      ...(status !== "sent" ? { status } : {}),
     }
   }
   return {
@@ -113,6 +116,7 @@ export function fromHistoryRecord(record: HistoryMessageRecord): MessageRow {
     body: record.body ?? "",
     created_at: record.created_at,
     format: deserializeFormat(record.format),
+    ...(status !== "sent" ? { status } : {}),
   }
 }
 
@@ -195,4 +199,58 @@ export async function cacheHistoryRows(
         .catch(() => false),
     ),
   )
+}
+
+/**
+ * Pages older messages (`F3`) from both the local SQLCipher store and the server,
+ * keeping the newest `limit` rows strictly before `before` so `earlierCursor` never
+ * skips unpaged messages and older on-device history still loads after server purge (ADR 0015).
+ */
+export async function loadEarlierWithHistory(
+  input: {
+    me: string
+    friendId: string
+    before: string | null
+    limit: number
+    readKey: ReadKey
+  },
+  deps: {
+    store: Pick<HistoryStore, "list" | "put">
+    fetchServerEarlier: (before: string | null) => Promise<WireRow[]>
+    ensureTrust?: () => Promise<unknown>
+  },
+): Promise<{ ok: true; messages: MessageRow[] } | { ok: false }> {
+  const localRecords = await deps.store
+    .list(input.me, input.friendId, input.before, input.limit)
+    .catch(() => [] as HistoryMessageRecord[])
+  const localRows = localRecords.map(fromHistoryRecord)
+
+  let serverRows: MessageRow[] | null = null
+  try {
+    const [wireRows] = await Promise.all([
+      deps.fetchServerEarlier(input.before),
+      input.readKey && deps.ensureTrust ? deps.ensureTrust() : Promise.resolve(),
+    ])
+    serverRows = await readWireRows(wireRows, input.readKey)
+    void cacheHistoryRows(input.me, input.friendId, wireRows, serverRows, deps.store)
+  } catch {
+    serverRows = null
+  }
+
+  if (serverRows === null && localRows.length === 0) {
+    return { ok: false }
+  }
+
+  const byId = new Map<string, MessageRow>()
+  for (const row of localRows) byId.set(row.id, row)
+  // Server rows win on id collision: a row present on the server was sent and freshly decrypted.
+  if (serverRows) {
+    for (const row of serverRows) byId.set(row.id, row)
+  }
+
+  const messages = [...byId.values()]
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+    .slice(0, input.limit)
+
+  return { ok: true, messages }
 }

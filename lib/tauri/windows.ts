@@ -136,6 +136,21 @@ export async function quitApp(): Promise<void> {
   await invoke("quit_app");
 }
 
+/**
+ * Desktop-wide user idle time in milliseconds (ADR 0016), or `null` when running
+ * in a browser or on a desktop session that does not report system idle time.
+ */
+export async function getSystemIdleMs(): Promise<number | null> {
+  if (!isTauri()) return null;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const ms = await invoke<number | null>("system_idle_ms");
+    return typeof ms === "number" && Number.isFinite(ms) && ms >= 0 ? ms : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Events the Rust shell sends to the Buddy List window. */
 export const SHELL_EVENTS = { setStatus: "buzz://set-status", exitRequested: "buzz://exit-requested" } as const;
 

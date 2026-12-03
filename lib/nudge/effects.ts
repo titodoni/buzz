@@ -23,36 +23,47 @@ export function playNudgeSound(): void {
   try {
     const ctx = getAudioContext();
     if (!ctx) return;
-    if (ctx.state === "suspended") void ctx.resume().catch(() => undefined);
-    const t0 = ctx.currentTime;
-    const dur = 0.45;
+    const schedule = () => {
+      const t0 = ctx.currentTime + 0.01;
+      const dur = 0.45;
 
-    const osc = ctx.createOscillator();
-    osc.type = "sawtooth";
-    osc.frequency.setValueAtTime(170, t0);
-    osc.frequency.linearRampToValueAtTime(150, t0 + dur);
+      const osc = ctx.createOscillator();
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(170, t0);
+      osc.frequency.linearRampToValueAtTime(150, t0 + dur);
 
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0001, t0);
-    env.gain.exponentialRampToValueAtTime(0.35, t0 + 0.02);
-    env.gain.setValueAtTime(0.35, t0 + dur - 0.12);
-    env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, t0);
+      env.gain.exponentialRampToValueAtTime(0.35, t0 + 0.02);
+      env.gain.setValueAtTime(0.35, t0 + dur - 0.12);
+      env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
 
-    // Tremolo: LFO modulates a gain stage around 0.5.
-    const trem = ctx.createGain();
-    trem.gain.value = 0.5;
-    const lfo = ctx.createOscillator();
-    lfo.type = "square";
-    lfo.frequency.value = 28;
-    const lfoDepth = ctx.createGain();
-    lfoDepth.gain.value = 0.5;
-    lfo.connect(lfoDepth).connect(trem.gain);
+      // Tremolo: LFO modulates a gain stage around 0.5.
+      const trem = ctx.createGain();
+      trem.gain.value = 0.5;
+      const lfo = ctx.createOscillator();
+      lfo.type = "square";
+      lfo.frequency.value = 28;
+      const lfoDepth = ctx.createGain();
+      lfoDepth.gain.value = 0.5;
+      lfo.connect(lfoDepth).connect(trem.gain);
 
-    osc.connect(trem).connect(env).connect(ctx.destination);
-    osc.start(t0);
-    lfo.start(t0);
-    osc.stop(t0 + dur + 0.05);
-    lfo.stop(t0 + dur + 0.05);
+      osc.connect(trem).connect(env).connect(ctx.destination);
+      osc.start(t0);
+      lfo.start(t0);
+      osc.stop(t0 + dur + 0.05);
+      lfo.stop(t0 + dur + 0.05);
+    };
+    if (ctx.state === "running") {
+      schedule();
+      return;
+    }
+    void ctx
+      .resume()
+      .then(() => {
+        if (ctx.state === "running") schedule();
+      })
+      .catch(() => undefined);
   } catch {
     // Sound is best-effort.
   }

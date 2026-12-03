@@ -20,6 +20,7 @@ import { getProfile, useFriends, type PublicProfile } from "@/lib/friends/api"
 import { createGroup, useGroups } from "@/lib/friends/groups"
 import { unignoreUser, useIgnoreList, useIgnorers } from "@/lib/friends/ignore"
 import { hideIgnorers } from "@/lib/realtime/hideIgnorers"
+import { incomingNudgePlan } from "@/lib/alerts/plan"
 import { useBuddyAlerts } from "@/lib/alerts/useBuddyAlerts"
 import { useBuddyView } from "@/lib/friends/useBuddyView"
 import { isValidEmail } from "@/lib/validation/profile"
@@ -140,14 +141,25 @@ function BuddyListInner({ me, onSignOut }: { me: string; onSignOut: () => Promis
   const clearNudgeBadge = useCallback((id: string) => setNudgeBadges((cur) => clearBadge(cur, id)), [])
   // A Chat Window that is open and in view clears its friend's red count.
   useEffect(() => onChatSeen(clearNudgeBadge), [clearNudgeBadge])
-  // A nudge from an accepted friend pops their chat window open and shakes it.
+  // A nudge from an accepted friend pops their chat window open and shakes it — unless Busy (ADR 0016).
   useNudgeInbox(me, (sender, receivedAt) => {
     // Nudges from someone I ignore are dropped (Req 15.3); the server blocks them too.
     if (!friendIds.includes(sender) || ignoredIds.has(sender)) return
+    const prefs = readPrefs()
     // "Allow Buzz!" off in Preferences drops every Buzz (Req 18.2).
-    if (!readPrefs().buzz.allow) return
+    if (!prefs.buzz.allow) return
     setRecentNudges(saveReceivedNudge({ senderId: sender, receivedAt }))
-    shakeRow(sender)
+    const plan = incomingNudgePlan({
+      allSounds: prefs.alerts.allSounds,
+      sound: prefs.buzz.sound,
+      shake: prefs.buzz.shake,
+      busy: myState === "busy",
+    })
+    if (plan.quietBadge) {
+      setNudgeBadges((cur) => addBadge(cur, sender))
+      return
+    }
+    if (plan.shake) shakeRow(sender)
     void (async () => {
       try {
         await openChatWindow(sender, { nudge: true })

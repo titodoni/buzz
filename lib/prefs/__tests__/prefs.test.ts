@@ -20,7 +20,7 @@ describe("parsePrefs", () => {
 
   it("round-trips a valid object", () => {
     const prefs: Prefs = {
-      alerts: { allSounds: false, messageSound: true, onlineSound: false, onlineToast: true },
+      alerts: { allSounds: false, signInSound: false, messageSound: true, onlineSound: false, onlineToast: true },
       buzz: { allow: true, sound: false, shake: false },
     }
     expect(parsePrefs(JSON.stringify(prefs))).toEqual(prefs)

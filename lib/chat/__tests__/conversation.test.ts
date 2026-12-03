@@ -61,6 +61,24 @@ describe("conversation", () => {
       const s = conversation(started, { type: "sendFailed", id: "m1" });
       expect(statuses(s)).toEqual([["m1", "failed"]]);
     });
+
+    it("keeps a failed local message failed across historyLoaded unless the server returns it", () => {
+      const failedLocal: MessageRow = { ...mine, status: "failed" };
+      const s1 = conversation(emptyConversation(ME), { type: "historyLoaded", messages: [failedLocal] });
+      expect(statuses(s1)).toEqual([["m1", "failed"]]);
+      // Server history reload without m1 preserves the failed local row.
+      const s2 = conversation(s1, { type: "historyLoaded", messages: [msg("other", ANN, "2025-01-01T10:00:00Z")] });
+      expect(statuses(s2)).toEqual([
+        ["other", "sent"],
+        ["m1", "failed"],
+      ]);
+      // If the server actually has m1, it becomes sent.
+      const s3 = conversation(s2, { type: "historyLoaded", messages: [mine] });
+      expect(statuses(s3)).toEqual([
+        ["other", "sent"],
+        ["m1", "sent"],
+      ]);
+    });
   });
 
   it("a history reload keeps messages it doesn't know about yet and never duplicates", () => {

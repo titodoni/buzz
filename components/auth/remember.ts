@@ -79,3 +79,12 @@ export function hasPresenceStarted(): boolean {
     return false
   }
 }
+
+/** Clears the presence-started mark on Sign Out so the next Sign In plays the login sound. */
+export function clearPresenceStarted(): void {
+  try {
+    window.sessionStorage.removeItem(PRESENCE_KEY)
+  } catch {
+    // Storage unavailable; ignore.
+  }
+}

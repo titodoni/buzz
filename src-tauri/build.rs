@@ -15,6 +15,7 @@ fn main() {
             "now_playing_supported",
             "now_playing_platform",
             "set_now_playing_enabled",
+            "system_idle_ms",
             "key_store_available",
             "key_store_get",
             "key_store_set",

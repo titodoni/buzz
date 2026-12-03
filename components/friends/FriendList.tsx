@@ -10,7 +10,9 @@ import type { PresenceState } from "@/lib/presence/state"
 import { sendEncryptedMessage } from "@/lib/chat/api"
 import { DEFAULT_FORMAT } from "@/lib/chat/format"
 import type { KeyPair } from "@/lib/crypto/box"
+import { sendWithHistory } from "@/lib/history/store"
 import { SAY_HI_TEXT, canSayHi } from "@/lib/status/sayHi"
+import { tauriHistoryStore } from "@/lib/tauri/historyStore"
 import { openChatWindow } from "@/lib/tauri/windows"
 import { FriendListItem } from "./FriendListItem"
 import { DeleteGroupDialog, IgnoreDialog, MoveDialog, ProfileDialog, RemoveFriendDialog, RenameDialog } from "./FriendDialogs"
@@ -125,16 +127,33 @@ export function FriendList({
     }
     sayHiAt.current.set(f.id, now)
     const online = (presence[f.id] ?? "offline") !== "offline"
-    const res = await sendEncryptedMessage({
-      me,
-      friendId: f.id,
-      friendName: f.displayName,
+    const id = crypto.randomUUID()
+    const row = {
+      id,
+      sender_id: me,
+      receiver_id: f.id,
       body: SAY_HI_TEXT,
+      created_at: new Date(now).toISOString(),
       format: DEFAULT_FORMAT,
-      id: crypto.randomUUID(),
-      delivered: online,
-      keys,
-    })
+    }
+    const senderPublicKey = keys && keys !== "unavailable" ? keys.publicKey : null
+    const res = await sendWithHistory(
+      { me, friendId: f.id, row, senderPublicKey },
+      {
+        store: tauriHistoryStore,
+        send: () =>
+          sendEncryptedMessage({
+            me,
+            friendId: f.id,
+            friendName: f.displayName,
+            body: SAY_HI_TEXT,
+            format: DEFAULT_FORMAT,
+            id,
+            delivered: online,
+            keys,
+          }),
+      },
+    )
     if (!res.ok) {
       sayHiAt.current.delete(f.id)
       setNote(res.message)

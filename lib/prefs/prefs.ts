@@ -10,6 +10,7 @@ export interface Prefs {
   alerts: {
     /** Master switch for every sound. */
     allSounds: boolean
+    signInSound: boolean
     messageSound: boolean
     onlineSound: boolean
     onlineToast: boolean
@@ -27,7 +28,7 @@ export interface Prefs {
 export const PREFS_KEY = "buzz:prefs"
 
 export const DEFAULT_PREFS: Prefs = {
-  alerts: { allSounds: true, messageSound: true, onlineSound: true, onlineToast: true },
+  alerts: { allSounds: true, signInSound: true, messageSound: true, onlineSound: true, onlineToast: true },
   buzz: { allow: true, sound: true, shake: true },
 }
 

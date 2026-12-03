@@ -6,6 +6,7 @@ import { UNREADABLE_TEXT, UNVERIFIED_TEXT, type WireRow } from "../../chat/wire"
 import {
   cacheHistoryRows,
   fromHistoryRecord,
+  loadEarlierWithHistory,
   receiveAndStoreMessage,
   sendWithHistory,
   toHistoryRecord,
@@ -197,5 +198,94 @@ describe("ADR 0015 Chat History store orchestration", () => {
     )
     expect(fake.rows.get(MSG_ID)?.sender_public_key).toBe("pk")
     expect(fake.rows.get(MSG_ID)?.body).toBeNull()
+  })
+
+  it("preserves failed status and maps stale sending rows to failed on reopen", () => {
+    const failedRec = toHistoryRecord(
+      ME,
+      FRIEND,
+      { id: "f1", sender_id: ME, receiver_id: FRIEND, body: "oops", created_at: "2026-12-03T10:00:00Z" },
+      { status: "failed" },
+    )
+    const sendingRec = toHistoryRecord(
+      ME,
+      FRIEND,
+      { id: "s1", sender_id: ME, receiver_id: FRIEND, body: "interrupted", created_at: "2026-12-03T10:01:00Z" },
+      { status: "sending" },
+    )
+    const sentRec = toHistoryRecord(
+      ME,
+      FRIEND,
+      { id: "ok1", sender_id: ME, receiver_id: FRIEND, body: "ok", created_at: "2026-12-03T10:02:00Z" },
+      { status: "sent" },
+    )
+    expect(fromHistoryRecord(failedRec).status).toBe("failed")
+    expect(fromHistoryRecord(sendingRec).status).toBe("failed")
+    expect(fromHistoryRecord(sentRec).status).toBeUndefined()
+  })
+
+  it("loadEarlierWithHistory returns older local rows even when server returns empty after 7-day purge", async () => {
+    const fake = fakeStore()
+    for (let i = 1; i <= 3; i++) {
+      await fake.store.put(
+        ME,
+        toHistoryRecord(ME, FRIEND, {
+          id: `00000000-0000-4000-8000-00000000020${i}`,
+          sender_id: FRIEND,
+          receiver_id: ME,
+          body: `local-${i}`,
+          created_at: `2026-11-01T10:0${i}:00Z`,
+        }),
+      )
+    }
+
+    const res = await loadEarlierWithHistory(
+      { me: ME, friendId: FRIEND, before: "2026-12-01T00:00:00Z", limit: 2, readKey: null },
+      { store: fake.store, fetchServerEarlier: async () => [] },
+    )
+    expect(res.ok).toBe(true)
+    if (res.ok) {
+      expect(res.messages.map((m) => m.body)).toEqual(["local-3", "local-2"])
+    }
+  })
+
+  it("loadEarlierWithHistory serves local cache offline and only errors when both fail/empty", async () => {
+    const fake = fakeStore()
+    await fake.store.put(
+      ME,
+      toHistoryRecord(ME, FRIEND, {
+        id: MSG_ID,
+        sender_id: ME,
+        receiver_id: FRIEND,
+        body: "cached offline",
+        created_at: "2026-11-15T10:00:00Z",
+      }),
+    )
+
+    const offlineWithLocal = await loadEarlierWithHistory(
+      { me: ME, friendId: FRIEND, before: "2026-12-01T00:00:00Z", limit: 50, readKey: null },
+      {
+        store: fake.store,
+        fetchServerEarlier: async () => {
+          throw new Error("offline")
+        },
+      },
+    )
+    expect(offlineWithLocal).toEqual({
+      ok: true,
+      messages: [expect.objectContaining({ id: MSG_ID, body: "cached offline" })],
+    })
+
+    const emptyFake = fakeStore()
+    const offlineEmpty = await loadEarlierWithHistory(
+      { me: ME, friendId: FRIEND, before: "2026-12-01T00:00:00Z", limit: 50, readKey: null },
+      {
+        store: emptyFake.store,
+        fetchServerEarlier: async () => {
+          throw new Error("offline")
+        },
+      },
+    )
+    expect(offlineEmpty).toEqual({ ok: false })
   })
 })

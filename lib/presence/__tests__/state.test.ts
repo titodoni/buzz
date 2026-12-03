@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import fc from "fast-check";
 import {
   IDLE_TIMEOUT_MS,
+  effectiveLastActivityAt,
+  idleTickEvent,
   nextPresenceState,
   type Availability,
   type PresenceEvent,
@@ -169,5 +171,37 @@ describe("Property 9: Presence state machine", () => {
       ),
       opts,
     );
+  });
+
+  describe("OS-wide laptop idle integration (ADR 0016)", () => {
+    it("keeps an active laptop worker online even when Buzz window was untouched for >5 min", () => {
+      const now = 1_000_000;
+      const domLastAt = now - 600_000; // 10 min since touching Buzz
+      const sysIdleMs = 1_500; // typing in IDE 1.5s ago
+      const event = idleTickEvent("online", domLastAt, now, sysIdleMs);
+      expect(nextPresenceState("online", event)).toBe("online");
+    });
+
+    it("transitions online -> away once both Buzz DOM and OS idle reach 5 minutes", () => {
+      const now = 1_000_000;
+      const domLastAt = now - 305_000;
+      const event = idleTickEvent("online", domLastAt, now, 300_000);
+      expect(nextPresenceState("online", event)).toBe("away");
+    });
+
+    it("wakes away -> online as soon as the user touches the laptop anywhere", () => {
+      const now = 1_000_000;
+      const domLastAt = now - 900_000;
+      const event = idleTickEvent("away", domLastAt, now, 800);
+      expect(event.type).toBe("activity");
+      expect(nextPresenceState("away", event)).toBe("online");
+    });
+
+    it("never overrides busy or invisible when OS activity occurs", () => {
+      const now = 1_000_000;
+      expect(nextPresenceState("busy", idleTickEvent("busy", 0, now, 200))).toBe("busy");
+      expect(nextPresenceState("invisible", idleTickEvent("invisible", 0, now, 200))).toBe("invisible");
+      expect(effectiveLastActivityAt(5_000, 10_000, null)).toBe(5_000);
+    });
   });
 });

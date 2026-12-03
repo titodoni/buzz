@@ -14,6 +14,8 @@ export interface MessageRow {
   unreadable?: boolean;
   /** It came with a sender key the user has not checked (shown as unreadable too). */
   unverified?: boolean;
+  /** Stored local delivery state when restored from on-device Chat History (defaults to `"sent"`). */
+  status?: MessageStatus;
 }
 
 /**
@@ -123,9 +125,9 @@ function setStatus(state: ConversationState, id: string, status: MessageStatus):
   };
 }
 
-/** Adds fetched rows as sent, replacing any item with the same id. */
+/** Adds fetched rows (using each row's stored status, or `"sent"`), replacing any item with the same id. */
 function merge(state: ConversationState, rows: readonly MessageRow[]): ConversationState {
-  const fetched = rows.map((m) => toItem(state.me, m, "sent"));
+  const fetched = rows.map((m) => toItem(state.me, m, m.status ?? "sent"));
   const fetchedIds = new Set(fetched.map((i) => i.id));
   return {
     ...state,
