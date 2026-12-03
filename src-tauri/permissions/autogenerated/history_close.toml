@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-history-close"
+description = "Enables the history_close command without any pre-configured scope."
+commands.allow = ["history_close"]
+
+[[permission]]
+identifier = "deny-history-close"
+description = "Denies the history_close command without any pre-configured scope."
+commands.deny = ["history_close"]

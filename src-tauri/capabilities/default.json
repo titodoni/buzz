@@ -25,6 +25,13 @@
     "allow-now-playing-supported",
     "allow-now-playing-platform",
     "allow-set-now-playing-enabled",
-    "allow-open-preferences-window"
+    "allow-open-preferences-window",
+    "updater:default",
+    "process:allow-restart",
+    "allow-history-put-message",
+    "allow-history-set-status",
+    "allow-history-update-receipts",
+    "allow-history-list-messages",
+    "allow-history-close"
   ]
 }

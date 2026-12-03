@@ -19,6 +19,11 @@ fn main() {
             "key_store_get",
             "key_store_set",
             "key_store_delete",
+            "history_put_message",
+            "history_set_status",
+            "history_update_receipts",
+            "history_list_messages",
+            "history_close",
         ]),
     ))
     .expect("failed to run tauri build");

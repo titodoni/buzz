@@ -6,11 +6,19 @@ import { pairKey } from "@/lib/friends/search"
 import type { WireRow } from "@/lib/chat/wire"
 import type { TypingSignal } from "@/lib/typing/broadcast"
 
+export interface ReceiptUpdate {
+  id: string
+  delivered_at: string | null
+  read_at: string | null
+}
+
 export interface ChatChannelOptions {
   me: string
   friendId: string
   /** A stored row, still encrypted when it is an Encrypted Message; the window reads it. */
   onMessage: (message: WireRow) => void
+  /** A receipt update (`delivered_at` / `read_at`) on a message I sent (ADR 0015). */
+  onReceipt?: (receipt: ReceiptUpdate) => void
   /** A typing broadcast from the friend; `at` is the local receive time (ms). */
   onTyping: (signal: TypingSignal, at: number) => void
   onNudge: () => void
@@ -72,6 +80,16 @@ export function useChatChannel(options: ChatChannelOptions): {
       const fromMe = row.sender_id === me && row.receiver_id === friendId
       if (fromFriend || fromMe) handlers.current.onMessage(row)
     }
+    const onUpdate = (payload: { new: unknown }) => {
+      const row = payload.new
+      if (!isRecord(row)) return
+      if (typeof row.id !== "string" || row.sender_id !== me || row.receiver_id !== friendId) return
+      handlers.current.onReceipt?.({
+        id: row.id,
+        delivered_at: typeof row.delivered_at === "string" ? row.delivered_at : null,
+        read_at: typeof row.read_at === "string" ? row.read_at : null,
+      })
+    }
     const live = openLiveChannel({
       topic: `chat:${pairKey(me, friendId)}`,
       options: { config: { private: true, broadcast: { ack: true, self: false } } },
@@ -79,6 +97,7 @@ export function useChatChannel(options: ChatChannelOptions): {
         channel
           .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: `receiver_id=eq.${me}` }, onInsert)
           .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: `sender_id=eq.${me}` }, onInsert)
+          .on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages", filter: `sender_id=eq.${me}` }, onUpdate)
           .on("broadcast", { event: "typing" }, ({ payload }) => {
             if (senderOf(payload) === friendId) {
               handlers.current.onTyping({ stopped: stoppedOf(payload) }, Date.now())

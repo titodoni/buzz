@@ -102,6 +102,10 @@ _Avoid_: Secure message, private message, E2E message
 A short code on a friend's profile that two friends can compare out loud to confirm nobody has swapped the key their Encrypted Messages use. If a friend's key changes, the chat says so and asks you to confirm before sending.
 _Avoid_: Fingerprint, security code, key hash
 
+**Chat History**:
+The Messages kept on this computer, in an encrypted store only Buzz on this computer can open. Buzz's servers hold a Message only until it is delivered (docs/adr/0015). If this computer's copy is lost, its Chat History is gone.
+_Avoid_: Message cache, local database, backup
+
 **Offline Message**:
 A message sent while the friend was offline; it waits and reaches them when they come back.
 _Avoid_: Queued message, pending message

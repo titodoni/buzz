@@ -1,3 +1,4 @@
+mod history_store;
 mod ids;
 mod key_store;
 mod now_playing;
@@ -436,6 +437,7 @@ pub fn run() {
         // Preferences > About checks GitHub Releases for a signed update (docs/adr/0013).
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .manage(history_store::HistoryDb::default())
         .setup(|app| {
             // Some Linux desktops have no tray; Buzz still runs, without hide-to-tray.
             match build_tray(app.handle()) {
@@ -467,7 +469,12 @@ pub fn run() {
             key_store::key_store_available,
             key_store::key_store_get,
             key_store::key_store_set,
-            key_store::key_store_delete
+            key_store::key_store_delete,
+            history_store::history_put_message,
+            history_store::history_set_status,
+            history_store::history_update_receipts,
+            history_store::history_list_messages,
+            history_store::history_close
         ])
         .run(tauri::generate_context!())
         .expect("error while running Buzz");

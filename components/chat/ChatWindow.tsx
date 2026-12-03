@@ -16,7 +16,7 @@ import { Avatar, ChatLayout } from "./ChatLayout";
 import { TypingIndicator } from "./TypingIndicator";
 import { conversation, earlierCursor, emptyConversation, type MessageRow } from "@/lib/chat/conversation";
 import { EARLIER_PAGE_SIZE, ensureFriendTrust, hasFriendKeyChanged, loadEarlier, loadHistory, markConversationRead, sendEncryptedMessage, trustFriendKey } from "@/lib/chat/api";
-import { readWireRow, readWireRows, type ReadKey, type WireRow } from "@/lib/chat/wire";
+import { readWireRows, type ReadKey, type WireRow } from "@/lib/chat/wire";
 import { useMyKeys } from "@/lib/crypto/useMyKeys";
 import type { KeyPair } from "@/lib/crypto/box";
 import { trustReceivedKey } from "@/lib/crypto/trust";
@@ -38,6 +38,8 @@ import { sendNudgeToInbox } from "@/lib/realtime/inbox";
 import { NUDGE_LIMIT_MESSAGE, canNudge } from "@/lib/nudge/limiter";
 import { announceChatSeen, loadSentLog, recordDeliveredNudge } from "@/lib/nudge/store";
 import { clearAttention, closeWindow, raiseWindow } from "@/lib/tauri/windows";
+import { tauriHistoryStore } from "@/lib/tauri/historyStore";
+import { cacheHistoryRows, fromHistoryRecord, receiveAndStoreMessage, sendWithHistory } from "@/lib/history/store";
 import { HangoutBanner } from "@/components/hangout/HangoutBanner";
 import { HangoutButton } from "@/components/hangout/HangoutButton";
 import { chatLines, hasPendingWith, incomingPending } from "@/lib/hangout/state";
@@ -200,11 +202,27 @@ export function ChatWindow({ me, friendId }: ChatWindowProps) {
   }, [me, friendId]);
 
   const reload = useCallback(() => {
-    return Promise.all([
-      loadHistory(me, friendId),
-      readKeyRef.current ? ensureFriendTrust(me, friendId) : Promise.resolve(),
-    ])
-      .then(([rows]) => readWireRows(rows, readKeyRef.current))
+    let hadLocal = false;
+    return tauriHistoryStore
+      .list(me, friendId, null, EARLIER_PAGE_SIZE)
+      .then((cached) => {
+        if (cached.length > 0) {
+          hadLocal = true;
+          dispatch({ type: "historyLoaded", messages: cached.map(fromHistoryRecord) });
+          setLoadError(false);
+        }
+      })
+      .then(() =>
+        Promise.all([
+          loadHistory(me, friendId),
+          readKeyRef.current ? ensureFriendTrust(me, friendId) : Promise.resolve(),
+        ]),
+      )
+      .then(async ([wireRows]) => {
+        const rows = await readWireRows(wireRows, readKeyRef.current);
+        void cacheHistoryRows(me, friendId, wireRows, rows, tauriHistoryStore);
+        return rows;
+      })
       .then(async (rows) => {
         dispatch({ type: "historyLoaded", messages: rows });
         if (rows.some((r) => r.unverified) && (await hasFriendKeyChanged(me, friendId))) {
@@ -213,7 +231,9 @@ export function ChatWindow({ me, friendId }: ChatWindowProps) {
         setLoadError(false);
         markReadIfActive();
       })
-      .catch(() => setLoadError(true))
+      .catch(() => {
+        if (!hadLocal) setLoadError(true);
+      })
       .then(async () => {
         if (!pendingNudgeRef.current) return;
         pendingNudgeRef.current = false;
@@ -281,7 +301,11 @@ export function ChatWindow({ me, friendId }: ChatWindowProps) {
     (wire: WireRow) => {
       void (async () => {
         if (readKeyRef.current) await ensureFriendTrust(me, friendId);
-        const message = await readWireRow(wire, readKeyRef.current);
+        // ADR 0015 receive order: decrypt -> write to local store -> stamp read/delivered.
+        const { message } = await receiveAndStoreMessage(
+          { me, friendId, wire, readKey: readKeyRef.current },
+          { store: tauriHistoryStore },
+        );
         dispatch({ type: "messageArrived", message });
         if (message.sender_id !== friendId) return;
         if (message.unverified) setKeyChanged(true);
@@ -290,6 +314,13 @@ export function ChatWindow({ me, friendId }: ChatWindowProps) {
       })();
     },
     [me, friendId, markReadIfActive],
+  );
+
+  const onReceipt = useCallback(
+    (receipt: { id: string; delivered_at: string | null; read_at: string | null }) => {
+      void tauriHistoryStore.updateReceipts(me, friendId, receipt.id, receipt.delivered_at, receipt.read_at);
+    },
+    [me, friendId],
   );
 
   const onTyping = useCallback((signal: TypingSignal, at: number) => {
@@ -301,6 +332,7 @@ export function ChatWindow({ me, friendId }: ChatWindowProps) {
     me,
     friendId,
     onMessage,
+    onReceipt,
     onTyping,
     onNudge: receiveNudge,
     onReconnect: () => void reload(),
@@ -318,17 +350,26 @@ export function ChatWindow({ me, friendId }: ChatWindowProps) {
       };
       dispatch({ type: "sendStarted", message: row });
       const activeKeys = keysRef.current ?? (await waitForSendKeys());
-      // Encrypts on this device first; the text never goes to the database (ADR 0010).
-      return sendEncryptedMessage({
-        me,
-        friendId,
-        friendName,
-        body,
-        format: formatRef.current,
-        id: row.id,
-        delivered: presenceRef.current !== "offline",
-        keys: activeKeys,
-      }).then((res) => {
+      const senderPublicKey =
+        activeKeys && activeKeys !== "unavailable" ? activeKeys.publicKey : null;
+      // ADR 0015: write locally as "sending", send encrypted row, then mark "sent" or "failed".
+      return sendWithHistory(
+        { me, friendId, row, senderPublicKey },
+        {
+          store: tauriHistoryStore,
+          send: () =>
+            sendEncryptedMessage({
+              me,
+              friendId,
+              friendName,
+              body,
+              format: formatRef.current,
+              id: row.id,
+              delivered: presenceRef.current !== "offline",
+              keys: activeKeys,
+            }),
+        },
+      ).then((res) => {
         dispatch(res.ok ? { type: "sendConfirmed", id: row.id } : { type: "sendFailed", id: row.id });
         setNote(res.ok ? null : res.message);
         setKeyChanged(!res.ok && res.reason === "changed");
@@ -377,16 +418,33 @@ export function ChatWindow({ me, friendId }: ChatWindowProps) {
     const s = stateRef.current;
     if (loadingEarlierRef.current || s.reachedStart) return;
     loadingEarlierRef.current = true;
+    const cursor = earlierCursor(s);
     Promise.all([
-      loadEarlier(me, friendId, earlierCursor(s)),
+      loadEarlier(me, friendId, cursor),
       readKeyRef.current ? ensureFriendTrust(me, friendId) : Promise.resolve(),
     ])
-      .then(([rows]) => readWireRows(rows, readKeyRef.current))
+      .then(async ([wireRows]) => {
+        const rows = await readWireRows(wireRows, readKeyRef.current);
+        void cacheHistoryRows(me, friendId, wireRows, rows, tauriHistoryStore);
+        return rows;
+      })
       .then((rows) => {
         dispatch({ type: "earlierLoaded", messages: rows, pageSize: EARLIER_PAGE_SIZE });
         setNote(null);
       })
-      .catch(() => setNote("Couldn't load earlier messages. Try again."))
+      .catch(async () => {
+        const cached = await tauriHistoryStore.list(me, friendId, cursor, EARLIER_PAGE_SIZE);
+        if (cached.length > 0) {
+          dispatch({
+            type: "earlierLoaded",
+            messages: cached.map(fromHistoryRecord),
+            pageSize: EARLIER_PAGE_SIZE,
+          });
+          setNote(null);
+        } else {
+          setNote("Couldn't load earlier messages. Try again.");
+        }
+      })
       .finally(() => {
         loadingEarlierRef.current = false;
       });

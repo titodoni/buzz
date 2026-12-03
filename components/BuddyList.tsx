@@ -34,14 +34,17 @@ import { usePresenceTracker } from "@/lib/realtime/presence"
 import { useUpForChat } from "@/lib/status/useUpForChat"
 import { useMyKeys } from "@/lib/crypto/useMyKeys"
 import { chatWindowState, openChatWindow, openPreferencesWindow } from "@/lib/tauri/windows"
+import { tauriHistoryStore } from "@/lib/tauri/historyStore"
 import { readPrefs } from "@/lib/prefs/usePrefs"
 import { RecentNudgesPanel } from "@/components/friends/RecentNudgesPanel"
 import { addBadge, clearBadge, type NudgeBadges, type RecentNudge } from "@/lib/nudge/recent"
 import { nudgeBackText, sendNudgeBack } from "@/lib/nudge/send"
 import { loadRecentNudges, onChatSeen, saveReceivedNudge } from "@/lib/nudge/store"
 import { HangoutBanner } from "@/components/hangout/HangoutBanner"
+import { UpdateBanner } from "@/components/UpdateBanner"
 import { incomingPending } from "@/lib/hangout/state"
 import { useHangouts } from "@/lib/hangout/useHangouts"
+import { checkForUpdate, dismissUpdate, isUpdateDismissed, type AvailableUpdate } from "@/lib/updates/updates"
 
 type Panel = "search" | "pick" | "about" | "newGroup" | "ignore" | null
 
@@ -78,8 +81,21 @@ function BuddyListInner({ me, onSignOut }: { me: string; onSignOut: () => Promis
     }),
   )
   const [firstStartThisRun] = useState(() => !hasPresenceStarted())
+  const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdate | null>(null)
   useEffect(() => {
     markPresenceStarted()
+  }, [])
+  // One silent check on Buddy List startup; no background polling (docs/adr/0014).
+  useEffect(() => {
+    let cancelled = false
+    void checkForUpdate().then((res) => {
+      if (!cancelled && res.kind === "available" && !isUpdateDismissed(res.version)) {
+        setAvailableUpdate(res)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
   }, [])
   const { myState, setAvailable, setBusy, setInvisible, friendsPresence, goOffline } = usePresenceTracker(
     me,
@@ -227,7 +243,7 @@ function BuddyListInner({ me, onSignOut }: { me: string; onSignOut: () => Promis
             ]
           : []),
         { label: "Preferences...", onSelect: () => void openPreferencesWindow().catch(() => setNote("Couldn't open Preferences. Try again.")) },
-        { label: "Sign Out", onSelect: () => void onSignOut() },
+        { label: "Sign Out", onSelect: () => void tauriHistoryStore.close(me).finally(() => onSignOut()) },
       ],
     },
     {
@@ -334,6 +350,16 @@ function BuddyListInner({ me, onSignOut }: { me: string; onSignOut: () => Promis
           note={nudgeNote}
           onNudgeBack={(id) => void nudgeBack(id)}
           onClose={() => setNudgePanel(false)}
+        />
+      ) : null}
+
+      {availableUpdate ? (
+        <UpdateBanner
+          update={availableUpdate}
+          onDismiss={() => {
+            dismissUpdate(availableUpdate.version)
+            setAvailableUpdate(null)
+          }}
         />
       ) : null}
 

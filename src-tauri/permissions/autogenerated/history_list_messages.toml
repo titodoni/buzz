@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-history-list-messages"
+description = "Enables the history_list_messages command without any pre-configured scope."
+commands.allow = ["history_list_messages"]
+
+[[permission]]
+identifier = "deny-history-list-messages"
+description = "Denies the history_list_messages command without any pre-configured scope."
+commands.deny = ["history_list_messages"]

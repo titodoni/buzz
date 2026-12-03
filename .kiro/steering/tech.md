@@ -10,7 +10,9 @@ Next.js App Router + TypeScript (strict) built as a **static client
 export**, wrapped by **Tauri** into a native desktop app for Windows,
 Linux, and macOS. Supabase (Auth, Postgres, Realtime, Storage) is the
 only backend, cloud-hosted. No Vercel, no custom Node server, no second
-database. A Rust toolchain is required to build the Tauri shell.
+backend database. The one exception is Chat History: each device keeps
+its Messages in a local encrypted SQLite store owned by the Rust shell
+(docs/adr/0015). A Rust toolchain is required to build the Tauri shell.
 
 ## Architecture
 
