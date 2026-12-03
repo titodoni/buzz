@@ -9,6 +9,9 @@
 # as drafts: check the files, then publish by hand.
 # Needs two repository secrets (Settings > Secrets and variables > Actions):
 #   NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+# Auto update (docs/adr/0014) also needs TAURI_SIGNING_PRIVATE_KEY and
+# TAURI_SIGNING_PRIVATE_KEY_PASSWORD, the minisign key whose public half is in
+# tauri.conf.json. The release notes come from CHANGELOG.md.
 # Both are public by design (they ship inside the app); the service key is
 # never used here.
 #
@@ -54,6 +57,8 @@ jobs:
           base=${TAG#v}
           base=${base%%-*}
           test "$base" = "$version" || { echo "::error::Tag $TAG does not match app version $version"; exit 1; }
+      - name: CHANGELOG has notes for this version
+        run: node scripts/release-notes.mjs
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
@@ -100,15 +105,29 @@ jobs:
 
       - run: npm ci
 
+      - name: Release notes from CHANGELOG
+        id: notes
+        shell: bash
+        run: |
+          {
+            echo 'body<<NOTES_EOF'
+            node scripts/release-notes.mjs
+            echo
+            echo 'Not code signed yet; see docs/beta-install.md for how to install on each system.'
+            echo 'NOTES_EOF'
+          } >> "$GITHUB_OUTPUT"
+
       - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'beta-v__VERSION__' }}
           releaseName: ${{ (github.ref_type != 'tag' || contains(github.ref_name, '-')) && 'Buzz __VERSION__ (beta)' || 'Buzz __VERSION__' }}
-          releaseBody: "Buzz for Windows, macOS and Linux. Not code signed yet; see docs/beta-install.md for how to install on each system."
+          releaseBody: ${{ toJSON(steps.notes.outputs.body) }}
           releaseDraft: true
           prerelease: ${{ github.ref_type != 'tag' || contains(github.ref_name, '-') }}
           args: ${{ matrix.args }}

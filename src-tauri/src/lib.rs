@@ -433,6 +433,9 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             show_main(app);
         }))
+        // Preferences > About checks GitHub Releases for a signed update (docs/adr/0013).
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             // Some Linux desktops have no tray; Buzz still runs, without hide-to-tray.
             match build_tray(app.handle()) {

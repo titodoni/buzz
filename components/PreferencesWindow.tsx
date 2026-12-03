@@ -11,8 +11,11 @@ import { formatToStyle } from "@/lib/chat/format"
 import { unignoreUser, useIgnoreList } from "@/lib/friends/ignore"
 import { useBuddyView } from "@/lib/friends/useBuddyView"
 import { usePrefs } from "@/lib/prefs/usePrefs"
+import { APP_VERSION } from "@/lib/app/version"
+import { FEEDBACK_KINDS, FEEDBACK_MAX, sendFeedback, type FeedbackKind } from "@/lib/feedback/feedback"
+import { checkForUpdate, type UpdateCheck } from "@/lib/updates/updates"
 
-const CATEGORIES = ["General", "Alerts and Sounds", "Messages", "Buzz!", "Ignore List"] as const
+const CATEGORIES = ["General", "Alerts and Sounds", "Messages", "Buzz!", "Ignore List", "Updates", "Feedback"] as const
 type Category = (typeof CATEGORIES)[number]
 
 function Check(props: { label: string; checked: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
@@ -35,6 +38,107 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
       <h2 className="m-0 mb-1 text-sm font-bold">{title}</h2>
       {children}
     </section>
+  )
+}
+
+function UpdatesPanel() {
+  const [state, setState] = useState<UpdateCheck | "checking" | "idle">("idle")
+  const [progress, setProgress] = useState<number | null>(null)
+  const [installing, setInstalling] = useState(false)
+  const check = async () => {
+    setState("checking")
+    setState(await checkForUpdate())
+  }
+  const install = async (u: Extract<UpdateCheck, { kind: "available" }>) => {
+    setInstalling(true)
+    setProgress(0)
+    try {
+      await u.install(setProgress)
+    } catch {
+      setInstalling(false)
+      setState({ kind: "error", message: "The update didn't install. Please try again." })
+    }
+  }
+  return (
+    <Section title="Updates">
+      <p className="m-0 mb-2 text-xs">Buzz {APP_VERSION}</p>
+      <div>
+        <button type="button" className="ym-button" disabled={state === "checking" || installing} onClick={check}>
+          {state === "checking" ? "Checking..." : "Check for Updates"}
+        </button>
+      </div>
+      {typeof state === "object" && state.kind === "current" ? (
+        <p role="status" className="m-0 mt-2 text-xs">You&apos;re up to date.</p>
+      ) : null}
+      {typeof state === "object" && state.kind === "unavailable" ? (
+        <p role="status" className="m-0 mt-2 text-xs">Updates work in the Buzz desktop app.</p>
+      ) : null}
+      {typeof state === "object" && state.kind === "error" ? (
+        <p role="alert" className="m-0 mt-2 text-xs">{state.message}</p>
+      ) : null}
+      {typeof state === "object" && state.kind === "available" ? (
+        <div className="mt-2 text-xs">
+          <p role="status" className="m-0 font-bold">Buzz {state.version} is ready.</p>
+          <p className="m-0 mt-1 mb-1 font-bold">What&apos;s new</p>
+          <p className="m-0 mb-2 whitespace-pre-wrap">{state.notes}</p>
+          <button type="button" className="ym-button" disabled={installing} onClick={() => install(state)}>
+            {installing
+              ? typeof progress === "number"
+                ? `Downloading ${progress}%`
+                : "Downloading..."
+              : "Update and Restart"}
+          </button>
+        </div>
+      ) : null}
+    </Section>
+  )
+}
+
+function FeedbackPanel() {
+  const [kind, setKind] = useState<FeedbackKind>("idea")
+  const [text, setText] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState<string | null>(null)
+  const submit = async () => {
+    setBusy(true)
+    const res = await sendFeedback(kind, text)
+    setBusy(false)
+    if (res.ok) {
+      setText("")
+      setNote("Thanks! Your feedback was sent.")
+    } else setNote(res.message)
+  }
+  return (
+    <Section title="Feedback">
+      <p className="m-0 mb-1 text-xs">Tell us what to fix or add. We read every message.</p>
+      <select
+        aria-label="Kind of feedback"
+        className="mb-1"
+        value={kind}
+        onChange={(e) => setKind(e.target.value as FeedbackKind)}
+      >
+        {FEEDBACK_KINDS.map((k) => (
+          <option key={k.value} value={k.value}>{k.label}</option>
+        ))}
+      </select>
+      <textarea
+        aria-label="Your feedback"
+        rows={6}
+        maxLength={FEEDBACK_MAX}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        className="w-full rounded border p-1"
+      />
+      <p className="m-0 mt-1 text-xs">
+        Sent with your Buzz version and system name ({APP_VERSION}). Not your messages or friends.
+      </p>
+      <div className="mt-1">
+        <button type="button" className="ym-button" disabled={busy || text.trim().length === 0} onClick={submit}>
+          {busy ? "Sending..." : "Send Feedback"}
+        </button>
+      </div>
+      {note ? <p role="status" className="m-0 mt-2 text-xs">{note}</p> : null}
+    </Section>
   )
 }
 
@@ -187,6 +291,8 @@ export function PreferencesWindow({ me }: { me: string }) {
               </ul>
             </Section>
           ) : null}
+          {category === "Updates" ? <UpdatesPanel /> : null}
+          {category === "Feedback" ? <FeedbackPanel /> : null}
           {note ? (
             <p role="status" className="m-0 mt-2 text-xs">
               {note}

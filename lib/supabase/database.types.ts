@@ -109,6 +109,26 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"feedback": {
+                  Row: {
+                    "app_version": string,"created_at": string,"id": string,"kind": string,"message": string,"platform": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "app_version"?: string,"created_at"?: string,"id"?: string,"kind"?: string,"message": string,"platform"?: string,"user_id"?: string
+                  }
+                  Update: {
+                    "app_version"?: string,"created_at"?: string,"id"?: string,"kind"?: string,"message"?: string,"platform"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "feedback_user_id_fkey"
+      columns: ["user_id"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"ignored_users": {
                   Row: {
                     "created_at": string,"ignored_id": string,"owner_id": string
