@@ -3,6 +3,10 @@
 What changed in each Buzz release. The newest section is shown to people as
 "What's new" when the app offers them an update, so keep it short and in plain words.
 
+## 0.1.6
+
+- Test release to verify in-app auto-updates and release notes display.
+
 ## 0.1.5
 
 - Buzz can now update itself. Open Preferences > Updates and choose Check for Updates.
