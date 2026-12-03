@@ -127,7 +127,7 @@ jobs:
         with:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'beta-v__VERSION__' }}
           releaseName: ${{ (github.ref_type != 'tag' || contains(github.ref_name, '-')) && 'Buzz __VERSION__ (beta)' || 'Buzz __VERSION__' }}
-          releaseBody: ${{ toJSON(steps.notes.outputs.body) }}
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: true
           prerelease: ${{ github.ref_type != 'tag' || contains(github.ref_name, '-') }}
           args: ${{ matrix.args }}
