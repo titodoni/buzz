@@ -537,4 +537,47 @@ mod tests {
         assert!(!is_valid_friend_id("abc-123"));
         assert!(!is_valid_friend_id("123e4567-e89b-12d3-a456-42661417400"));
     }
+
+    #[test]
+    fn sqlcipher_encrypts_and_rejects_wrong_key() {
+        let path =
+            std::env::temp_dir().join(format!("buzz-sqlcipher-spike-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let key_a = "x'0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'";
+        let key_b = "x'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210'";
+
+        {
+            let conn = rusqlite::Connection::open(&path).expect("open db");
+            conn.pragma_update(None, "key", key_a).expect("set key");
+            conn.execute_batch(
+                "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL);
+                 INSERT INTO notes (body) VALUES ('hello buzz');",
+            )
+            .expect("create and insert");
+        }
+
+        // Opening without the right key must fail to read the table.
+        {
+            let conn = rusqlite::Connection::open(&path).expect("reopen with wrong key");
+            conn.pragma_update(None, "key", key_b)
+                .expect("set wrong key");
+            let err = conn.query_row("SELECT body FROM notes LIMIT 1", [], |r| {
+                r.get::<_, String>(0)
+            });
+            assert!(err.is_err(), "wrong key must not decrypt SQLCipher db");
+        }
+
+        // Opening with the right key reads the row back.
+        {
+            let conn = rusqlite::Connection::open(&path).expect("reopen with right key");
+            conn.pragma_update(None, "key", key_a)
+                .expect("set right key");
+            let body: String = conn
+                .query_row("SELECT body FROM notes LIMIT 1", [], |r| r.get(0))
+                .expect("read row");
+            assert_eq!(body, "hello buzz");
+        }
+
+        let _ = std::fs::remove_file(&path);
+    }
 }
