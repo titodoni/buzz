@@ -1,9 +1,8 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import type { RealtimeChannel } from "@supabase/supabase-js";
 import { acceptInboundNudge, type InboundLog } from "../nudge/inbound";
-import { closeChannel, openChannel } from "./channel";
+import { openLiveChannel, sendOnce } from "./liveChannel";
 
 // Each signed-in user's Buddy List listens on a personal inbox channel. A nudge
 // is sent there as well as on the pair's chat channel, so a friend whose chat
@@ -22,20 +21,13 @@ const NUDGE_EVENT = "nudge";
  * Sends a nudge to a friend's inbox over Realtime's REST broadcast endpoint
  * (no subscription needed). Resolves true when the server accepted it.
  */
-export async function sendNudgeToInbox(me: string, friendId: string): Promise<boolean> {
-  const name = inboxChannel(friendId);
+export function sendNudgeToInbox(me: string, friendId: string): Promise<boolean> {
   // Private: only accepted friends may send here (Realtime Authorization,
   // migration 20250101000600).
-  const channel = await openChannel(name, { config: { private: true } });
-  if (!channel) return false;
-  try {
+  return sendOnce(inboxChannel(friendId), { config: { private: true } }, async (channel) => {
     const res = await channel.httpSend(NUDGE_EVENT, { sender: me });
     return res.success;
-  } catch {
-    return false;
-  } finally {
-    void closeChannel(name, channel);
-  }
+  });
 }
 
 /**
@@ -51,28 +43,25 @@ export function useNudgeInbox(me: string, onNudge: (senderId: string, receivedAt
 
   useEffect(() => {
     if (!me) return;
-    const name = inboxChannel(me);
     const seen: InboundLog = new Map();
-    let cancelled = false;
-    let opened: RealtimeChannel | null = null;
-    void (async () => {
-      const channel = await openChannel(name, { config: { private: true } }, () => cancelled);
-      if (!channel) return;
-      opened = channel;
-      channel
-        .on("broadcast", { event: NUDGE_EVENT }, ({ payload }) => {
+    // Nudges sent while the socket was down are lost by design (never stored);
+    // what matters is that the inbox is joined again after sleep.
+    const live = openLiveChannel({
+      topic: inboxChannel(me),
+      options: { config: { private: true } },
+      bind: (channel) => {
+        channel.on("broadcast", { event: NUDGE_EVENT }, ({ payload }) => {
           // Payload comes from another client, so check its shape before use.
           const sender = (payload as { sender?: unknown } | null)?.sender;
           if (typeof sender !== "string" || sender === me) return;
           // A friend's modified app could Buzz in a loop; honest apps wait (lib/nudge/inbound.ts).
           const now = Date.now();
           if (acceptInboundNudge(seen, sender, now)) onNudgeRef.current(sender, now);
-        })
-        .subscribe();
-    })();
+        });
+      },
+    });
     return () => {
-      cancelled = true;
-      if (opened) void closeChannel(name, opened);
+      void live.close();
     };
   }, [me]);
 }

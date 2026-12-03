@@ -24,6 +24,7 @@ import { useBuddyAlerts } from "@/lib/alerts/useBuddyAlerts"
 import { useBuddyView } from "@/lib/friends/useBuddyView"
 import { isValidEmail } from "@/lib/validation/profile"
 import { useSession } from "@/lib/auth/session"
+import { flushPendingAvatar } from "@/lib/profile/pendingAvatar"
 import { hasNowPlaying, shouldShowField } from "@/lib/profile/render"
 import { useOfflineDelivery } from "@/lib/offline/useOfflineDelivery"
 import { useNudgeInbox } from "@/lib/realtime/inbox"
@@ -182,11 +183,11 @@ function BuddyListInner({ me, onSignOut }: { me: string; onSignOut: () => Promis
 
   useEffect(() => {
     let active = true
-    getProfile(me)
-      .then((p) => {
-        if (active) setMine(p)
-      })
-      .catch(() => undefined)
+    void (async () => {
+      await flushPendingAvatar(me).catch(() => false)
+      const p = await getProfile(me).catch(() => null)
+      if (active && p) setMine(p)
+    })()
     return () => {
       active = false
     }

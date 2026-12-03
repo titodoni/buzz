@@ -6,7 +6,7 @@ import { nextPresenceState, type Availability, type PresenceEvent, type Presence
 import { onRemoteActivity } from "@/lib/realtime/activity"
 import { planPresenceSend } from "@/lib/realtime/presenceBudget"
 import { mergeFriendTopics, stateOfTopic, type PresencePayload } from "@/lib/realtime/presenceMerge"
-import { closeChannel, openChannel } from "@/lib/realtime/channel"
+import { openLiveChannel, type LiveChannel } from "@/lib/realtime/liveChannel"
 
 /**
  * Each person's presence lives on their own private topic. Only they may track
@@ -16,30 +16,21 @@ import { closeChannel, openChannel } from "@/lib/realtime/channel"
 export function presenceTopic(userId: string): string {
   return `presence:${userId}`
 }
-/** How long a channel must stay joined before the reconnect backoff resets. */
-const STABLE_AFTER_MS = 30_000
 /** Wait before retrying a presence update the server did not accept. */
 const SEND_RETRY_MS = 5_000
 
-/** Pause before each reconnect attempt; the last value repeats. */
-export const RECONNECT_BACKOFF_MS = [1000, 2000, 5000, 10000] as const
-const ACTIVITY_THROTTLE_MS = 5000
 /** How often the idle check runs. Keeps "away" within 10 s of the 5 min limit (Req 4.2). */
 export const IDLE_CHECK_MS = 5000
+const ACTIVITY_THROTTLE_MS = 5000
 const ACTIVITY_EVENTS = ["mousemove", "keydown", "mousedown", "focus", "visibilitychange"] as const
 
 type TrackedPayload = { user_id: string; presence_state: PresenceState }
 
-interface Connection {
-  /** The channel once it has joined, or null while joining or waiting to reconnect. */
-  current(): RealtimeChannel | null
-  close(): Promise<void>
-}
+type Connection = LiveChannel
 
 /**
- * Opens the shared presence channel and keeps it open: on CHANNEL_ERROR,
- * TIMED_OUT, or a close by the server it removes the channel and tries again
- * after 1s, 2s, 5s, then 10s.
+ * Opens a presence topic through the shared channel lifecycle, which keeps it
+ * joined across drops and sleep.
  * `key` is the presence key (the user id) for the tracker; read-only
  * listeners pass nothing and never track.
  */
@@ -49,67 +40,19 @@ function openPresence(opts: {
   onPayload: (payload: PresencePayload) => void
   onSubscribed?: (channel: RealtimeChannel) => void
 }): Connection {
-  let channel: RealtimeChannel | null = null
-  let joined = false
-  let timer: ReturnType<typeof setTimeout> | null = null
-  let stableTimer: ReturnType<typeof setTimeout> | null = null
-  let attempt = 0
-  let closed = false
-
-  const connect = async () => {
-    if (closed) return
-    // Waits for an earlier removal of this topic (dev double-mount, reconnect).
-    const ch = await openChannel(
-      opts.topic,
-      { config: opts.key ? { private: true, presence: { key: opts.key } } : { private: true } },
-      () => closed,
-    )
-    if (!ch) return
-    channel = ch
-    joined = false
-    const sync = () => opts.onPayload(ch.presenceState<TrackedPayload>())
-    ch.on("presence", { event: "sync" }, sync)
-      .on("presence", { event: "join" }, sync)
-      .on("presence", { event: "leave" }, sync)
-      .subscribe((status) => {
-        if (closed || channel !== ch) return
-        if (status === "SUBSCRIBED") {
-          joined = true
-          // Reset the backoff only once the channel has stayed up, so a server
-          // that closes it straight after the join can't cause a 1 s loop.
-          stableTimer = setTimeout(() => {
-            attempt = 0
-          }, STABLE_AFTER_MS)
-          opts.onSubscribed?.(ch)
-        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
-          // CLOSED here means the server ended it (we only remove channels after
-          // setting `closed`), for example when its presence rate limit is hit.
-          channel = null
-          joined = false
-          if (stableTimer) clearTimeout(stableTimer)
-          void closeChannel(opts.topic, ch)
-          const delay = RECONNECT_BACKOFF_MS[Math.min(attempt, RECONNECT_BACKOFF_MS.length - 1)]
-          attempt += 1
-          timer = setTimeout(() => void connect(), delay)
-        }
-      })
-  }
-  void connect()
-
-  return {
-    current: () => (joined ? channel : null),
-    async close() {
-      closed = true
-      if (timer) clearTimeout(timer)
-      if (stableTimer) clearTimeout(stableTimer)
-      const ch = channel
-      channel = null
-      if (!ch) return
-      const untrack = opts.key && joined ? () => ch.untrack() : undefined
-      joined = false
-      await closeChannel(opts.topic, ch, untrack)
+  return openLiveChannel({
+    topic: opts.topic,
+    options: { config: opts.key ? { private: true, presence: { key: opts.key } } : { private: true } },
+    bind: (ch) => {
+      const sync = () => opts.onPayload(ch.presenceState<TrackedPayload>())
+      ch.on("presence", { event: "sync" }, sync)
+        .on("presence", { event: "join" }, sync)
+        .on("presence", { event: "leave" }, sync)
     },
-  }
+    onJoined: (ch) => opts.onSubscribed?.(ch),
+    // Leave cleanly so friends see me go offline right away.
+    beforeClose: opts.key ? (ch) => ch.untrack() : undefined,
+  })
 }
 
 export interface PresenceTracker {

@@ -1,8 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useRef } from "react"
-import type { RealtimeChannel } from "@supabase/supabase-js"
-import { closeChannel, openChannel } from "@/lib/realtime/channel"
+import { openLiveChannel, sendOnce, type LiveChannel } from "@/lib/realtime/liveChannel"
 import { pairKey } from "@/lib/friends/search"
 import type { WireRow } from "@/lib/chat/wire"
 import type { TypingSignal } from "@/lib/typing/broadcast"
@@ -18,8 +17,6 @@ export interface ChatChannelOptions {
   /** Called after a reconnect so the caller can reload history. */
   onReconnect?: () => void
 }
-
-export const RECONNECT_DELAYS_MS: readonly number[] = [1000, 2000, 5000, 10000]
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null
@@ -62,91 +59,57 @@ export function useChatChannel(options: ChatChannelOptions): {
   useEffect(() => {
     handlers.current = options
   })
-  const channelRef = useRef<RealtimeChannel | null>(null)
+  const liveRef = useRef<LiveChannel | null>(null)
 
   useEffect(() => {
-    let active = true
-    let attempt = 0
-    let hasConnected = false
-    let timer: ReturnType<typeof setTimeout> | null = null
-    const topic = `chat:${pairKey(me, friendId)}`
-
-    const connect = async () => {
-      if (!active) return
-      // Waits for an earlier removal of this topic (dev double-mount, reconnect).
-      const channel = await openChannel(
-        topic,
-        { config: { private: true, broadcast: { ack: true, self: false } } },
-        () => !active,
-      )
-      if (!channel) return
-      channelRef.current = channel
-      // Two listeners, because a filter takes one column: messages to me, and
-      // my own sends from another instance. Only rows of this pair are kept;
-      // the conversation reducer dedupes by id.
-      const onInsert = (payload: { new: unknown }) => {
-        const row = payload.new
-        if (!isWireRow(row)) return
-        const fromFriend = row.sender_id === friendId && row.receiver_id === me
-        const fromMe = row.sender_id === me && row.receiver_id === friendId
-        if (fromFriend || fromMe) handlers.current.onMessage(row)
-      }
-      channel
-        .on(
-          "postgres_changes",
-          { event: "INSERT", schema: "public", table: "messages", filter: `receiver_id=eq.${me}` },
-          onInsert,
-        )
-        .on(
-          "postgres_changes",
-          { event: "INSERT", schema: "public", table: "messages", filter: `sender_id=eq.${me}` },
-          onInsert,
-        )
-        .on("broadcast", { event: "typing" }, ({ payload }) => {
-          if (senderOf(payload) === friendId) {
-            handlers.current.onTyping({ stopped: stoppedOf(payload) }, Date.now())
-          }
-        })
-        .on("broadcast", { event: "nudge" }, ({ payload }) => {
-          if (senderOf(payload) === friendId) handlers.current.onNudge()
-        })
-        .subscribe((s) => {
-          if (!active || channelRef.current !== channel) return
-          if (s === "SUBSCRIBED") {
-            attempt = 0
-            // Messages are the source of truth: catch up after a drop.
-            if (hasConnected) handlers.current.onReconnect?.()
-            hasConnected = true
-          } else if (s === "CHANNEL_ERROR" || s === "TIMED_OUT") {
-            channelRef.current = null
-            void closeChannel(topic, channel)
-            const delay = RECONNECT_DELAYS_MS[Math.min(attempt, RECONNECT_DELAYS_MS.length - 1)]
-            attempt += 1
-            hasConnected = true // the next successful subscribe is a reconnect
-            timer = setTimeout(() => void connect(), delay)
-          }
-        })
+    // Two listeners, because a filter takes one column: messages to me, and
+    // my own sends from another instance. Only rows of this pair are kept;
+    // the conversation reducer dedupes by id.
+    const onInsert = (payload: { new: unknown }) => {
+      const row = payload.new
+      if (!isWireRow(row)) return
+      const fromFriend = row.sender_id === friendId && row.receiver_id === me
+      const fromMe = row.sender_id === me && row.receiver_id === friendId
+      if (fromFriend || fromMe) handlers.current.onMessage(row)
     }
-
-    void connect()
+    const live = openLiveChannel({
+      topic: `chat:${pairKey(me, friendId)}`,
+      options: { config: { private: true, broadcast: { ack: true, self: false } } },
+      bind: (channel) => {
+        channel
+          .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: `receiver_id=eq.${me}` }, onInsert)
+          .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: `sender_id=eq.${me}` }, onInsert)
+          .on("broadcast", { event: "typing" }, ({ payload }) => {
+            if (senderOf(payload) === friendId) {
+              handlers.current.onTyping({ stopped: stoppedOf(payload) }, Date.now())
+            }
+          })
+          .on("broadcast", { event: "nudge" }, ({ payload }) => {
+            if (senderOf(payload) === friendId) handlers.current.onNudge()
+          })
+      },
+      // Messages are the source of truth: catch up after a drop or after sleep.
+      onJoined: (_channel, rejoin) => {
+        if (rejoin) handlers.current.onReconnect?.()
+      },
+      onWake: () => handlers.current.onReconnect?.(),
+    })
+    liveRef.current = live
     return () => {
-      active = false
-      if (timer) clearTimeout(timer)
-      const ch = channelRef.current
-      channelRef.current = null
-      if (ch) void closeChannel(topic, ch)
+      liveRef.current = null
+      void live.close()
     }
   }, [me, friendId])
 
   const sendTyping = useCallback(
     (stopped: boolean) => {
-      void channelRef.current?.send({ type: "broadcast", event: "typing", payload: { sender: me, stopped } })
+      void liveRef.current?.current()?.send({ type: "broadcast", event: "typing", payload: { sender: me, stopped } })
     },
     [me],
   )
 
   const sendNudge = useCallback(async () => {
-    const ch = channelRef.current
+    const ch = liveRef.current?.current()
     if (!ch) return false
     try {
       const res = await ch.send({ type: "broadcast", event: "nudge", payload: { sender: me } })
@@ -164,16 +127,9 @@ export function useChatChannel(options: ChatChannelOptions): {
  * window that is already open shakes. Used by "Nudge back" from the Buddy List,
  * which has no chat channel of its own. Resolves true when the server took it.
  */
-export async function sendNudgeToChat(me: string, friendId: string): Promise<boolean> {
-  const topic = `chat:${pairKey(me, friendId)}`
-  const channel = await openChannel(topic, { config: { private: true } })
-  if (!channel) return false
-  try {
+export function sendNudgeToChat(me: string, friendId: string): Promise<boolean> {
+  return sendOnce(`chat:${pairKey(me, friendId)}`, { config: { private: true } }, async (channel) => {
     const res = await channel.httpSend("nudge", { sender: me })
     return res.success
-  } catch {
-    return false
-  } finally {
-    void closeChannel(topic, channel)
-  }
+  })
 }

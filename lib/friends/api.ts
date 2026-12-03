@@ -1,8 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
-import type { RealtimeChannel } from "@supabase/supabase-js"
-import { closeChannel, openChannel } from "@/lib/realtime/channel"
+import { openLiveChannel } from "@/lib/realtime/liveChannel"
 import { getSupabase } from "@/lib/supabase/browser-client"
 import type { Database } from "@/lib/supabase/database.types"
 import { useProfileUpdates } from "./profileFeed"
@@ -223,35 +222,20 @@ export function useFriends(me: string): FriendsData {
     } catch {
       return
     }
-    const topic = `friendships:${me}`
-    let cancelled = false
-    let opened: RealtimeChannel | null = null
-    void (async () => {
-      const channel = await openChannel(topic, undefined, () => cancelled)
-      if (!channel) return
-      opened = channel
-      channel
-        .on(
-          "postgres_changes",
-          { event: "*", schema: "public", table: "friendships", filter: `requester_id=eq.${me}` },
-          reload,
-        )
-        .on(
-          "postgres_changes",
-          { event: "*", schema: "public", table: "friendships", filter: `addressee_id=eq.${me}` },
-          reload,
-        )
-        // Realtime does not replay changes made while the socket was down (laptop
-        // sleep, Wi-Fi switch, network change), so a request or accept from that
-        // time would never show. Load again each time the channel (re)joins; the
-        // first join also covers changes between the first load and the join.
-        .subscribe((status) => {
-          if (status === "SUBSCRIBED") reload()
-        })
-    })()
+    // Realtime does not replay changes made while the socket was down (laptop
+    // sleep, Wi-Fi switch), so a request or accept from that time would never
+    // show: load again on every (re)join and whenever the window wakes.
+    const live = openLiveChannel({
+      topic: `friendships:${me}`,
+      bind: (channel) =>
+        channel
+          .on("postgres_changes", { event: "*", schema: "public", table: "friendships", filter: `requester_id=eq.${me}` }, reload)
+          .on("postgres_changes", { event: "*", schema: "public", table: "friendships", filter: `addressee_id=eq.${me}` }, reload),
+      onJoined: reload,
+      onWake: reload,
+    })
     return () => {
-      cancelled = true
-      if (opened) void closeChannel(topic, opened)
+      void live.close()
     }
   }, [me, reload])
 

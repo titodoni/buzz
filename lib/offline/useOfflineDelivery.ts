@@ -2,8 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import { planDelivery } from "@/lib/offline/delivery"
-import type { RealtimeChannel } from "@supabase/supabase-js"
-import { closeChannel, openChannel } from "@/lib/realtime/channel"
+import { openLiveChannel } from "@/lib/realtime/liveChannel"
 import { getSupabase } from "@/lib/supabase/browser-client"
 
 export interface OfflineDelivery {
@@ -90,14 +89,12 @@ export function useOfflineDelivery(
     const supabase = getSupabase()
     const filter = `receiver_id=eq.${me}`
     const topic = `offline:${me}`
-    let cancelled = false
-    let opened: RealtimeChannel | null = null
-    // Open after any earlier removal of this topic has finished (dev double-mount).
-    void (async () => {
-      const channel = await openChannel(topic, undefined, () => cancelled)
-      if (!channel) return
-      opened = channel
-      channel
+    // Realtime does not replay rows from while the socket was down, so load
+    // again on every (re)join; otherwise missed messages get no count until focus.
+    const live = openLiveChannel({
+      topic,
+      bind: (channel) => {
+        channel
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter }, (p) => {
         const row: unknown = p.new
         if (!isInsertedRow(row) || row.read_at) return
@@ -120,18 +117,14 @@ export function useOfflineDelivery(
         if (!row || !row.read_at) return
         if (unreadRef.current.delete(row.id)) publish()
       })
-      // Realtime does not replay rows from while the socket was down, so load
-      // again on every (re)join; otherwise missed messages get no count until focus.
-      .subscribe((status) => {
-        if (status === "SUBSCRIBED") void load()
-      })
-    })()
+      },
+      onJoined: () => void load(),
+    })
 
     return () => {
-      cancelled = true
       clearTimeout(first)
       window.removeEventListener("focus", onFocus)
-      if (opened) void closeChannel(topic, opened)
+      void live.close()
     }
   }, [me, load, publish])
 

@@ -1,7 +1,6 @@
 "use client"
 import { useCallback, useEffect, useState } from "react"
-import type { RealtimeChannel } from "@supabase/supabase-js"
-import { closeChannel, openChannel } from "@/lib/realtime/channel"
+import { openLiveChannel } from "@/lib/realtime/liveChannel"
 import { getSupabase } from "@/lib/supabase/browser-client"
 import { groupNameError } from "./groupName"
 
@@ -55,25 +54,19 @@ export function useGroups(me: string): {
   // Changes made in my other app instances arrive live (rows are RLS-filtered to me).
   useEffect(() => {
     if (!me) return
-    const topic = `groups:${me}`
-    let cancelled = false
-    let opened: RealtimeChannel | null = null
-    void (async () => {
-      const channel = await openChannel(topic, undefined, () => cancelled)
-      if (!channel) return
-      opened = channel
-      const filter = `owner_id=eq.${me}`
-      channel
-        .on("postgres_changes", { event: "*", schema: "public", table: "contact_groups", filter }, reload)
-        .on("postgres_changes", { event: "*", schema: "public", table: "contact_group_members", filter }, reload)
-        // Changes made while the socket was down are not replayed: load again on (re)join.
-        .subscribe((status) => {
-          if (status === "SUBSCRIBED") reload()
-        })
-    })()
+    const filter = `owner_id=eq.${me}`
+    // Changes made while the socket was down are not replayed: load again on (re)join and on wake.
+    const live = openLiveChannel({
+      topic: `groups:${me}`,
+      bind: (channel) =>
+        channel
+          .on("postgres_changes", { event: "*", schema: "public", table: "contact_groups", filter }, reload)
+          .on("postgres_changes", { event: "*", schema: "public", table: "contact_group_members", filter }, reload),
+      onJoined: reload,
+      onWake: reload,
+    })
     return () => {
-      cancelled = true
-      if (opened) void closeChannel(topic, opened)
+      void live.close()
     }
   }, [me, reload])
 

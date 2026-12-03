@@ -1,8 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
-import type { RealtimeChannel } from "@supabase/supabase-js"
-import { closeChannel, openChannel } from "@/lib/realtime/channel"
+import { openLiveChannel } from "@/lib/realtime/liveChannel"
 import { getSupabase } from "@/lib/supabase/browser-client"
 import { loadRecentHangouts, toRecord, type HangoutRecord } from "./api"
 
@@ -38,7 +37,6 @@ export function useHangouts(me: string, channelName: string): { rows: HangoutRec
       return
     }
     let cancelled = false
-    let opened: RealtimeChannel | null = null
     const reload = () => {
       loadRecentHangouts()
         .then((list) => {
@@ -46,32 +44,31 @@ export function useHangouts(me: string, channelName: string): { rows: HangoutRec
         })
         .catch(() => undefined)
     }
-    void (async () => {
-      const channel = await openChannel(channelName, undefined, () => cancelled)
-      if (!channel) return
-      opened = channel
-      for (const column of ["receiver_id", "sender_id"] as const) {
-        channel.on(
-          "postgres_changes",
-          { event: "*", schema: "public", table: "hangouts", filter: `${column}=eq.${me}` },
-          (payload) => {
-            // supabase-js types payload.new loosely; a DELETE carries no new row (and none is allowed here).
-            const row = payload.new as Parameters<typeof toRecord>[0] | undefined
-            if (row && typeof row.id === "string") {
-              setNow(Date.now())
-              upsert(toRecord(row))
-            }
-          },
-        )
-      }
-      // Load once subscribed, and again after a reconnect, so missed events recover from Postgres.
-      channel.subscribe((status) => {
-        if (status === "SUBSCRIBED") reload()
-      })
-    })()
+    // Load once subscribed, and again after a reconnect, so missed events recover from Postgres.
+    const live = openLiveChannel({
+      topic: channelName,
+      bind: (channel) => {
+        for (const column of ["receiver_id", "sender_id"] as const) {
+          channel.on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "hangouts", filter: `${column}=eq.${me}` },
+            (payload) => {
+              // supabase-js types payload.new loosely; a DELETE carries no new row (and none is allowed here).
+              const row = payload.new as Parameters<typeof toRecord>[0] | undefined
+              if (row && typeof row.id === "string") {
+                setNow(Date.now())
+                upsert(toRecord(row))
+              }
+            },
+          )
+        }
+      },
+      onJoined: reload,
+      onWake: reload,
+    })
     return () => {
       cancelled = true
-      if (opened) void closeChannel(channelName, opened)
+      void live.close()
     }
   }, [me, channelName, upsert])
 

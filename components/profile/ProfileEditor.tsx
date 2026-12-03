@@ -96,7 +96,7 @@ export function ProfileEditor() {
     }
   }, [userId])
 
-  async function onSave() {
+  async function onSave(closeAfter = false) {
     if (!userId || !saved || saving) return
     setNotice(null)
     setFormError(null)
@@ -120,6 +120,10 @@ export function ProfileEditor() {
     setStatus(plan.patch.status_message ?? "")
     setNowPlaying(plan.patch.now_playing ?? "")
     setName(plan.patch.display_name)
+    if (closeAfter) {
+      router.push("/")
+      return
+    }
     setNotice("Saved!")
   }
 
@@ -166,10 +170,23 @@ export function ProfileEditor() {
             ) : null}
             {notice ? <p role="status">{notice}</p> : null}
             <div className="flex gap-2">
-              <button type="button" onClick={() => void onSave()} disabled={saving}>
+              <button
+                type="button"
+                className="ym-button disabled:opacity-60"
+                onClick={() => void onSave(true)}
+                disabled={saving}
+              >
+                OK
+              </button>
+              <button
+                type="button"
+                className="ym-button disabled:opacity-60"
+                onClick={() => void onSave(false)}
+                disabled={saving}
+              >
                 {saving ? "Saving..." : "Save"}
               </button>
-              <button type="button" onClick={() => router.push("/")}>
+              <button type="button" className="ym-button" onClick={() => router.push("/")}>
                 Cancel
               </button>
             </div>
