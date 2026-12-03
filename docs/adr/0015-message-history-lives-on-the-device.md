@@ -1,6 +1,6 @@
 # Message history lives on the device, the server only relays
 
-Status: Accepted (26 Nov 2026). Not built yet. The `tech.md` steering line on databases has been amended, and `rusqlite` with `bundled-sqlcipher` is approved for `src-tauri`.
+Status: Accepted (26 Nov 2026). Steps 1 and 2 implemented (v0.1.7); Step 3 (7-day server deletion) waits until active users have updated. The `tech.md` steering line on databases has been amended, and `rusqlite` with `bundled-sqlcipher-vendored-openssl` is approved for `src-tauri`.
 
 Today every Encrypted Message stays in `public.messages` forever once delivered, and each chat window reads its history from there. We propose the WhatsApp model instead. Each computer keeps its own encrypted history in a local SQLite database, and the server holds a message only until it has been delivered, then deletes it.
 
@@ -20,7 +20,7 @@ The main reason is that server-side history buys users almost nothing today. ADR
 - The Rust shell owns the database. Windows reach it only through Tauri commands, and the database key never enters the webview. `main` (Buddy List) and `chat-*` get read and write commands for their own conversations. `preferences` and `toast` get none.
 - Rows hold the decrypted body and format, ids, the friend id, the direction, the timestamps (`created_at`, `delivered_at`, `read_at`) and the sender public key. Messages that cannot be decrypted are stored as unreadable markers with no body, so the chat can still show "This message can't be read here".
 - Message text never goes into localStorage, IndexedDB, logs or toasts.
-- Proposed dependency: `rusqlite` with the `bundled-sqlcipher` feature, in `src-tauri`. It is chosen over `tauri-plugin-sql` so the database key stays in Rust. Per `tech.md`, this needs explicit approval before it is added.
+- Dependency: `rusqlite` with the `bundled-sqlcipher-vendored-openssl` feature, in `src-tauri`. It is chosen over `tauri-plugin-sql` so the database key stays in Rust, and vendored OpenSSL keeps Windows, macOS, and Linux builds self-contained.
 
 ### Flow
 

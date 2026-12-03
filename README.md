@@ -27,6 +27,15 @@ It runs natively on **Windows, macOS and Linux**.
 - **Friends only.** You can only talk to people you both accepted. There are
   no public profiles and no strangers in your inbox. Put someone on your
   Ignore List and they see you as offline.
+- **On-device encrypted Chat History.** Messages are cached in an encrypted
+  SQLCipher database on your computer (unlocked by your OS keychain), so chats
+  open fast and work offline. Your existing history imports automatically on
+  first start.
+- **Self-updating with an update bar.** A dismissible banner at the top of the
+  Buddy List notifies you when a signed update is ready, or check manually in
+  **Preferences > Updates**.
+- **Built-in Feedback.** Share ideas or bug reports straight from
+  **Preferences > Feedback**.
 
 ## What Buzz will not do
 
@@ -72,7 +81,7 @@ from the service either.
 
 ## Project state
 
-Buzz is a **beta (v0.1.4)** made for Kiroween 2026, in the Resurrection
+Buzz is a **beta (v0.1.7)** made for Kiroween 2026, in the Resurrection
 category. It was developed and checked mainly on Linux. The Windows and macOS
 builds compile and are produced by CI, but nobody has run them on those
 systems yet, including Now Playing on those systems. Expect rough edges and
