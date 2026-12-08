@@ -40,7 +40,7 @@ mpris = "2.1"
 # Automatic Now Playing on Windows: reads the system media controls (SMTC) (buzz-trigger R7.7),
 # plus `GetLastInputInfo` / `GetTickCount64` for desktop-wide idle detection (ADR 0016).
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Media_Control", "Foundation", "Foundation_Collections", "Win32_System_WinRT", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_SystemInformation"] }
+windows = { version = "0.101", features = ["Media_Control", "Foundation", "Foundation_Collections", "Win32_System_WinRT", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_SystemInformation"] }
 
 # Debug builds keep line numbers for backtraces but not full variable info.
 # A full debug build was 13 GB; this keeps `npm run tauri dev` small.
